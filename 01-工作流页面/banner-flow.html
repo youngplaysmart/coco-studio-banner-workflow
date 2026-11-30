@@ -1046,7 +1046,7 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
     },
     async image(n, up) {
       if (!up || !up.out || !up.out.prompt) throw new Error("先连一个提示词节点并运行它");
-      if (isPinned(n)) return Object.assign({}, up.out, { imageNodeId: n.data.results[n.data.sel || 0].nodeId, pinned: true });
+      if (isPinned(n)) return Object.assign({}, up.out, { imageNodeId: n.data.results[n.data.sel || 0].nodeId, imageHash: (n.out && n.out.imageHash) || null, pinned: true });
       const fk = fileKey(); if (!fk) throw new Error("先在顶栏粘贴 Figma 文件链接");
       if (up.out.coco && cocoMode() === "edit" && /coco/i.test(String(up.out.prompt))) return await cocoEdit(n, up, fk);
       const { width, height } = fitGen(up.out.width, up.out.height);
@@ -1075,27 +1075,29 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       const pnode = ups(up).find((x) => x.type === "prompt");
       const latest = pnode ? { title: pnode.data.title, subtitle: pnode.data.subtitle === SUBLINE_HINT ? "" : pnode.data.subtitle } : {};
       if (n.data.template && !tpl) throw new Error("模板链接里没有 node-id：在 Figma 里右键帧 → 复制链接");
-      const params = { imageNodeId: up.out.imageNodeId, targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
+      const params = { imageNodeId: up.out.imageNodeId, imageHash: up.out.imageHash || null, cleanSource: !!(up.data.edit && up.data.edit.nodeId === up.out.imageNodeId && !up.data.edit.bannerId), targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
       const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "把生成的背景图合成为 Banner", code: PLACE_LIB + COMPOSE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
       const r = payload && typeof payload === "object" ? payload : {};
       if (!r.bannerId) throw new Error("Figma 没有返回合成结果：" + JSON.stringify(payload).slice(0, 300));
       n.data.ver = (n.data.ver || 0) + 1;
+      if (r.imageHash) { up.out.imageHash = r.imageHash; if (params.cleanSource) up.data.edit.cleaned = true; }
       return r;
     },
   };
 
   const COMPOSE_CODE = `
 const P = __PARAMS__;
-const img = await figma.getNodeByIdAsync(P.imageNodeId);
-if (!img) throw new Error("找不到生成的图片 " + P.imageNodeId);
+const img = P.imageNodeId ? await figma.getNodeByIdAsync(P.imageNodeId) : null;
+// 改图原图合成后会被清理：重新合成时直接用记下的图片
+if (!img && !P.imageHash) throw new Error("找不到生成的图片 " + P.imageNodeId);
 let imgPage = img; while (imgPage && imgPage.type !== "PAGE") imgPage = imgPage.parent;
 const page = await mainPageOf(P.targetNodeId, imgPage);
 const pp = await procPage(page);
 // 生成图（默认落在文件第一页）挪进「生图过程」页对应工单的分区
-if (!(img.parent && img.parent.type === "SECTION" && imgPage.id === pp.id)) { await figma.setCurrentPageAsync(pp); putColumn(ticketSection(pp, P.key, "生图过程"), [img]); restack(pp); }
+if (img && !P.cleanSource && !(img.parent && img.parent.type === "SECTION" && imgPage.id === pp.id)) { await figma.setCurrentPageAsync(pp); putColumn(ticketSection(pp, P.key, "生图过程"), [img]); restack(pp); }
 await figma.setCurrentPageAsync(page);
 const fillOf = (n) => ("fills" in n && Array.isArray(n.fills)) ? [...n.fills].reverse().find((f) => f.type === "IMAGE" && f.visible !== false) : null;
-const imgFill = fillOf(img);
+const imgFill = img ? fillOf(img) : { imageHash: P.imageHash };
 if (!imgFill) throw new Error("生成图上没有图片填充");
 let paint = { type: "IMAGE", imageHash: imgFill.imageHash, scaleMode: "FILL" };
 async function paintFor(w, h) {
@@ -1174,10 +1176,17 @@ if (P.templateId) {
     gradientStops: [{ position: 0, color: { r: 0, g: 0, b: 0, a: 0.55 } }, { position: 0.5, color: { r: 0, g: 0, b: 0, a: 0 } }] }];
 }
 out.name = "Banner · " + (P.key ? P.key + " · " : "") + P.baseName + " · " + Math.round(out.width) + "×" + Math.round(out.height) + (P.version > 1 ? " · v" + P.version : "");
-img.name = "生成图 · " + (P.key ? P.key + " · " : "") + P.baseName;
+if (img) img.name = "生成图 · " + (P.key ? P.key + " · " : "") + P.baseName;
 // 成品放进主页面「工单 · 成品」分区（重新合成的新版排在同一分区右侧）
 putColumn(ticketSection(page, P.key, "成品"), [out]); restack(page);
-return { bannerId: out.id, width: out.width, height: out.height };
+// Coco 改图已合成进 Banner：删除单独的 Coco 图层和它的改图提示词（Banner 里的图不受影响）
+if (P.cleanSource && img) {
+  for (const pg of [pp, page]) { const note = pg.findOne((x) => x.type === "TEXT" && x.name === "改图提示词 · " + img.id); if (note) note.remove(); }
+  const sec = img.parent && img.parent.type === "SECTION" ? img.parent : null;
+  img.remove();
+  if (sec && !sec.children.length) { sec.remove(); restack(pp); }
+}
+return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgFill.imageHash };
 `;
 
   async function rewrite(n) {
