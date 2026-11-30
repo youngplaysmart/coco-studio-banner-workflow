@@ -37,7 +37,7 @@ const t = (x) => calls.filter(c => c.t === x).length;
   check("复制的是 Figma 里的 Coco 母版 418:183，放到链接所在页", clone && clone.input.code.includes('"masterId":"418:183"') && clone.input.code.includes('"targetNodeId":"274:751"'));
   const panel = waiting[0].querySelector(".editbox");
   const prompt = panel && panel.querySelector("textarea").value; console.error("PROMPT:", JSON.stringify(prompt));
-  check("卡片上给出改图步骤和提示词（保持五官与比例）", panel && /保持 Coco 的五官/.test(prompt) && /身体比例完全不变/.test(prompt) && /jumps with joy/.test(prompt) && !/no letters/.test(prompt) && /换一身适合这个场景的服装/.test(prompt) && /包括 Coco 的衣服上/.test(prompt) && !/除衣服上的文字外/.test(prompt));
+  check("卡片上给出改图步骤和提示词（保持五官与比例）", panel && /保持 Coco 的五官/.test(prompt) && /身体比例完全不变/.test(prompt) && /jumps with joy/.test(prompt) && !/no letters/.test(prompt) && /换一身适合这个场景的服装/.test(prompt) && /Coco 衣服上也不要写字/.test(prompt) && /BC \/ BC\.GAME/.test(prompt) && /版位预留/.test(prompt) && !/除衣服上的文字外/.test(prompt));
   check("完成汇总提示还有图等改图", /等你在 Figma 里改图/.test(d.querySelector(".confirm .prog").textContent));
   // 没改就点继续
   const before = t("use_figma");

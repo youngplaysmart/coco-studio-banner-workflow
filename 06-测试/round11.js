@@ -34,8 +34,8 @@ const w = dom.window, d = w.document; const errs = []; w.addEventListener("error
   const gens = calls.filter(c => c.t === "generate_image").map(c => c.input.prompt);
   const withCoco = gens.find(g => /thumbs up/.test(g)), without = gens.find(g => /Stadium/.test(g));
   check("生图时自动附上 Coco 标准外观", withCoco && /red-orange skin/.test(withCoco) && /new outfit that fits this scene/.test(withCoco));
-  check("用到 Coco 时衣服上也不出现文字", withCoco && /no text, letters, numbers or logos/.test(withCoco) && /No text anywhere/.test(withCoco) && !/"COCO"/.test(withCoco));
-  check("没用 Coco 的图不附角色描述", without && !/crocodile/.test(without) && /no letters/.test(without));
+  check("用到 Coco 时衣服上也不出现文字，可留球队队徽、不出现 BC 标志", withCoco && /no text, letters or numbers/.test(withCoco) && /never any BC/.test(withCoco) && /No text anywhere/.test(withCoco) && !/"COCO"/.test(withCoco));
+  check("没用 Coco 的图不附角色描述，并带 Logo 规则与版位", without && !/crocodile/.test(without) && /No BC or BC\.GAME logos/.test(without) && /Real team crests are allowed/.test(without) && /Layout reserve/.test(without));
   // 改写时附上 Coco 标准形象图
   const pc = ps.find(p => cb(p).checked);
   [...pc.querySelectorAll(".chipbtn")].find(b => /改写/.test(b.textContent)).click(); await sleep(80);
