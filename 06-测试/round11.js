@@ -27,20 +27,20 @@ const w = dom.window, d = w.document; const errs = []; w.addEventListener("error
   const fi = d.getElementById("fileInput"); fi.value = "https://www.figma.com/design/1uVH1nbU0gUdFxayxCm3ul/x"; fi.dispatchEvent(new w.Event("input"));
   d.querySelector('.node[data-type="board"] .tk .gen').click(); await sleep(900);
   const split = samples.find(x => /banners/.test(x.txt));
-  check("拆解时要求判断是否用到 Coco，且只写动作位置", /coco 为 true/.test(split.txt) && /不要描述它的外观/.test(split.txt));
+  check("拆解时要求判断是否用到 Coco，且只写动作位置", /coco 为 true/.test(split.txt) && /不要描述它的五官/.test(split.txt));
   const ps = [...d.querySelectorAll('.node[data-type="prompt"]')];
   const cb = (p) => p.querySelector(".cocorow input");
   check("用到 Coco 的提示词卡片自动勾选标准形象，并显示 Coco 缩略图", ps.length === 2 && ps.filter(p => cb(p).checked).length === 1 && ps[0].querySelector(".cocorow img").src.startsWith("data:image/jpeg"));
   const gens = calls.filter(c => c.t === "generate_image").map(c => c.input.prompt);
   const withCoco = gens.find(g => /thumbs up/.test(g)), without = gens.find(g => /Stadium/.test(g));
-  check("生图时自动附上 Coco 标准外观", withCoco && /red-orange skin/.test(withCoco) && /burnt-orange crewneck sweatshirt/.test(withCoco) && /gold curb-chain necklace/.test(withCoco));
-  check("用到 Coco 时放开衣服上的 COCO 字样", withCoco && /No other text/.test(withCoco) && /"COCO"/.test(withCoco) && !/no letters/.test(withCoco));
+  check("生图时自动附上 Coco 标准外观", withCoco && /red-orange skin/.test(withCoco) && /new outfit that fits this scene/.test(withCoco));
+  check("用到 Coco 时衣服上也不出现文字", withCoco && /no text, letters, numbers or logos/.test(withCoco) && /No text anywhere/.test(withCoco) && !/"COCO"/.test(withCoco));
   check("没用 Coco 的图不附角色描述", without && !/crocodile/.test(without) && /no letters/.test(without));
   // 改写时附上 Coco 标准形象图
   const pc = ps.find(p => cb(p).checked);
   [...pc.querySelectorAll(".chipbtn")].find(b => /改写/.test(b.textContent)).click(); await sleep(80);
   const rw = samples[samples.length - 1];
-  check("改写时把 Coco 标准形象图交给 Claude，并要求不改外观", rw.n === 1 && /不要改写或描述它的外观/.test(rw.txt), rw.n);
+  check("改写时把 Coco 标准形象图交给 Claude，并要求不改外观", rw.n === 1 && /不要改写或描述它的五官/.test(rw.txt), rw.n);
   // 手动关掉开关后不附
   cb(pc).click(); await sleep(10);
   check("取消勾选后，下游标为需重跑", pc.closest(".node") && [...d.querySelectorAll('.node[data-type="image"]')].some(n => n.dataset.status === "stale"));

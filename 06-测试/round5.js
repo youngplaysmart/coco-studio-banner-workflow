@@ -43,7 +43,7 @@ function boot(storage) {
   calls.length = 0;
   board.querySelector(".tk .gen").click(); await sleep(800);
   const types = calls.map(c => c.t);
-  check("点「生成」一路跑完：读需求→拆解→生图→合成", types.includes("getJiraIssue") && types.filter(t => t === "generate_image").length === 2 && types.filter(t => t === "use_figma").length === 2, types.join(","));
+  check("点「生成」一路跑完：读需求→拆解→生图→合成", types.includes("getJiraIssue") && types.filter(t => t === "generate_image").length === 2 && calls.filter(c => c.t === "use_figma" && /imageNodeId/.test(c.input.code)).length === 2, types.join(","));
   const jn = d.querySelector('.node[data-type="jira"]');
   check("Jira 节点从看板连出，并预选了该工单", jn && jn.querySelector("select").value === key0 && /已完成/.test(jn.textContent));
   rows = [...d.querySelector('.node[data-type="board"]').querySelectorAll(".tk")];

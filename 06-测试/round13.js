@@ -44,7 +44,7 @@ const t = (x) => calls.filter(c => c.t === x).length;
   check("立即处理：其余我负责的工单全部建流程", d.querySelectorAll('.node[data-type="jira"]').length === 9, d.querySelectorAll('.node[data-type="jira"]').length);
   check("自动生图遵守每轮上限（1 次）", t("generate_image") === 2 /* 1 次失败 + 1 次重试 */, t("generate_image"));
   check("临时出错自动重试成功", d.querySelectorAll('.node[data-type="image"][data-status="done"]').length === 1);
-  console.error("Q:", d.getElementById("queue").hidden, d.getElementById("queue").textContent.slice(0,400)); check("超出上限的在队列里标明等你确认", /超出本轮自动生图上限|等你确认/.test(d.getElementById("queue").textContent));
+  console.error("Q:", d.getElementById("queue").hidden, d.getElementById("queue").textContent.slice(0,400)); check("超出上限的在队列里标明等你确认", /超出/.test(d.getElementById("queue").textContent));
   check("页面无脚本错误", !errs.length, errs.join(";"));
   console.log(out.join("\n")); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

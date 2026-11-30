@@ -145,6 +145,7 @@ svg.i { width: 16px; height: 16px; flex: none; }
 .cocoset { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .tplpick select { font-size: 12px; }
 .tplpick .tplnote { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
+.tabbar { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); z-index: 20; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn); font-size: 12px; display: flex; gap: 8px; align-items: center; }
 .cocomaster { width: 96px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); font-size: 12px; }
 .cocorow { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); cursor: pointer; }
 .cocorow input { width: 16px; height: 16px; accent-color: var(--accent); }
@@ -543,6 +544,7 @@ a.link:hover { text-decoration: underline; }
   <div class="lib" id="lib" hidden></div>
   <div class="lib autop" id="autoPanel" hidden></div>
   <aside class="queue" id="queue" aria-label="运行队列" aria-live="polite" hidden></aside>
+  <div class="tabbar" id="tabbar" role="status" hidden>这个工作流已在另一个标签页打开：这里只读，自动化已暂停。 <button class="chipbtn" id="tabTake">在这里继续</button></div>
 </div>
 
 <script>
@@ -584,7 +586,37 @@ a.link:hover { text-decoration: underline; }
 
   function blank() { return { file: "", nodes: [], edges: [], seq: 1 }; }
   function load(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } }
-  function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+  // 多标签页保护：同一时间只让一个标签页写画布、跑自动化，避免互相覆盖
+  const TAB_ID = Math.random().toString(36).slice(2), LOCKKEY = "coco-tab-lock-v1";
+  let tabIsActive = true;
+  const readLock = () => { try { return JSON.parse(localStorage.getItem(LOCKKEY) || "null"); } catch { return null; } };
+  const tabActive = () => tabIsActive;
+  function claimTab() { try { localStorage.setItem(LOCKKEY, JSON.stringify({ id: TAB_ID, ts: Date.now() })); } catch {} setTabActive(true); }
+  function setTabActive(on) {
+    if (tabIsActive === on) return;
+    tabIsActive = on;
+    const bar = document.getElementById("tabbar"); if (bar) bar.hidden = on;
+    if (on) toast("已在这个标签页继续：画布和自动化都在这里运行");
+  }
+  (function initTabLock() {
+    const l = readLock();
+    if (l && l.id !== TAB_ID && Date.now() - l.ts < 12000) tabIsActive = false; else claimTab();
+    setInterval(() => { const cur = readLock(); if (tabIsActive) { if (cur && cur.id !== TAB_ID && Date.now() - cur.ts < 12000 && cur.ts > (window.__lockTs || 0)) setTabActive(false); else { window.__lockTs = Date.now(); try { localStorage.setItem(LOCKKEY, JSON.stringify({ id: TAB_ID, ts: window.__lockTs })); } catch {} } } else if (!cur || Date.now() - cur.ts > 12000) claimTab(); }, 4000);
+    window.addEventListener("storage", (e) => { if (e.key === LOCKKEY && tabIsActive) { const cur = readLock(); if (cur && cur.id !== TAB_ID) setTabActive(false); } });
+  })();
+  let storeWarned = false;
+  function store(k, v) {
+    if (k === KEY && !tabActive()) return;           // 只读标签页不写画布
+    try { localStorage.setItem(k, JSON.stringify(v)); return; } catch { /* 可能超出浏览器存储上限 */ }
+    if (k === KEY) {
+      // 精简：只保留每张生图卡片当前选中那张的缩略图
+      for (const n of v.nodes || []) if (n.type === "image" && Array.isArray(n.data.results)) n.data.results = n.data.results.map((r, i) => i === (n.data.sel || 0) ? r : Object.assign({}, r, { thumb: "" }));
+      try { localStorage.setItem(k, JSON.stringify(v)); toast("浏览器存储快满了：已精简未选中的缩略图，建议清理已完成的工单", true); return; } catch { /* 仍然放不下 */ }
+    }
+    if (!storeWarned) { storeWarned = true; toast("浏览器存储已满，最近的改动可能没保存：请清理已完成的工单后刷新", true); }
+  }
+  // 关闭页面前立刻保存（防止 300ms 防抖期间丢改动）
+  window.addEventListener("beforeunload", () => { clearTimeout(saveT); store(KEY, S); });
   let saveT = 0;
   function save() { clearTimeout(saveT); saveT = setTimeout(() => store(KEY, S), 300); refreshPanels(); refreshStart(); }
   const uid = (p) => p + (S.seq++);
@@ -1351,13 +1383,14 @@ return { bannerId: out.id, width: out.width, height: out.height };
     const usesEdit = (im) => cocoMode() === "edit" && ups(im).some((p) => p.type === "prompt" && p.data.coco);
     const shots = images.reduce((a, n) => a + (n.status === "done" || isPinned(n) || usesEdit(n) ? 0 : Math.max(1, Math.min(4, Number(n.data.count) || 1))), 0);
     const composed = composes.filter((n) => n.status === "done");
-    return { jira, split, prompts, images, composes, readyPrompts, titled, shots, composed };
+    const doneJ = S.nodes.filter((n) => n.type === "jira" && n.status === "done");
+    return { jira, split, prompts, images, composes, readyPrompts, titled, shots, composed, jiraCount: doneJ.length, jiraKeys: doneJ.map((n) => (n.out && n.out.key) || n.data.key) };
   }
   function refreshPanels() {
     const st = stats();
     const s1 = !!st.jira || !!st.split, s2 = !!st.split || st.readyPrompts.length > 0, s3 = st.composed.length > 0 && st.composed.length === st.composes.length;
     const steps = [
-      ["导入 Jira", st.jira ? st.jira.out.key : "需求与附件", s1],
+      ["导入 Jira", st.jiraCount > 1 ? `${st.jiraCount} 个工单` : st.jira ? st.jira.out.key : "需求与附件", s1],
       ["自动拆解需求", st.split ? `拆出 ${st.split.out.banners.length} 张图` : "提示词与素材卡片", s2],
       ["编辑并确认", s3 ? "Banner 已生成" : "按实际情况修改", s3],
     ];
@@ -1383,11 +1416,11 @@ return { bannerId: out.id, width: out.width, height: out.height };
     go.append(busy ? "运行中…" : todo === 0 && st.prompts.length ? "已全部生成" : st.shots ? `确认并生成 ${st.shots} 张图` : "确认并合成");
     go.onclick = () => { ui.confirmOpen = true; go.disabled = true; go.lastChild.textContent = "正在启动…"; runPending(true); };
     const progBox = progressView();
-    $("#confirm").replaceChildren(
+    $("#confirm").replaceChildren(...[
       h("header", {}, h("span", { html: svg("check") }), h("h2", {}, "先确认，再生成"), h("button", { class: "icon-btn", "aria-label": "收起面板", html: svg("close"), onclick: () => { ui.confirmOpen = false; refreshPanels(); } })),
       h("p", { class: "sub" }, "拆解完成后不会自动生图，确认下面的内容再继续。"),
       h("dl", {},
-        row("需求", st.jira ? `${st.jira.out.key} · ${st.jira.out.summary}` : "未读取", st.jira ? "" : "warn"),
+        row("需求", st.jiraCount > 1 ? `${st.jiraCount} 个工单：${st.jiraKeys.slice(0, 4).join("、")}${st.jiraCount > 4 ? " 等" : ""}` : st.jira ? `${st.jira.out.key} · ${st.jira.out.summary}` : "未读取", st.jira ? "" : "warn"),
         row("拆出图数", st.prompts.length ? `${st.prompts.length} 张` : "—", st.prompts.length ? "" : "warn"),
         row("提示词", st.prompts.length ? `${st.readyPrompts.length} / ${st.prompts.length} 已就绪` : "—", st.prompts.length && st.readyPrompts.length === st.prompts.length ? "ok" : "warn"),
         row("文案", st.prompts.length ? `${st.titled.length} / ${st.prompts.length} 已有主标题` : "—"),
@@ -1399,7 +1432,7 @@ return { bannerId: out.id, width: out.width, height: out.height };
       progBox,
       h("div", { class: "act" }, progBox && !prog.finished ? null : go,
         missing.length ? h("div", { class: "why" }, missing.join("；")) : null,
-        h("div", { class: "next" }, "后续：生成图片 → 合成 Banner → 在 Figma 中调整")));
+        h("div", { class: "next" }, "后续：生成图片 → 合成 Banner → 在 Figma 中调整"))].filter(Boolean));
   }
 
   function libSetting() {
@@ -1801,6 +1834,8 @@ return { bannerId: out.id, width: out.width, height: out.height };
   $("#zIn").onclick = () => { const r = vp.getBoundingClientRect(); zoomAt(view.k * 1.2, r.left + r.width / 2, r.top + r.height / 2); };
   $("#zOut").onclick = () => { const r = vp.getBoundingClientRect(); zoomAt(view.k / 1.2, r.left + r.width / 2, r.top + r.height / 2); };
   $("#fitBtn").onclick = fit;
+  $("#tabTake").onclick = () => { claimTab(); location.reload(); };
+  if (!tabIsActive) $("#tabbar").hidden = false;
   const UI = Object.assign({ follow: true }, load("coco-ui-v1") || {});
   $("#followBtn").setAttribute("aria-pressed", String(UI.follow));
   $("#followBtn").onclick = () => { UI.follow = !UI.follow; store("coco-ui-v1", UI); $("#followBtn").setAttribute("aria-pressed", String(UI.follow)); toast(UI.follow ? "运行时会自动跟随正在执行的卡片" : "已关闭运行跟随"); };
@@ -2301,6 +2336,7 @@ return { bannerId: out.id, width: out.width, height: out.height };
   // 我负责的、还没开始做的工单（不在画布上、没完成过、Jira 状态未完成）
   const todoMine = () => J.issues.filter((x) => isMine(x) && x.cat !== "done" && !flowFor(x.key) && !ARCH[x.key]);
   function autoPick(all) {
+    if (!all && !tabActive()) return;
     if (!AUTO.autoSplit && !all) return;
     const keys = all ? todoMine().map((x) => x.key) : todoMine().filter((x) => (J.fresh || []).includes(x.key)).map((x) => x.key);
     if (!keys.length) { if (all) toast("没有待处理的我负责的工单"); return; }
@@ -2309,6 +2345,7 @@ return { bannerId: out.id, width: out.width, height: out.height };
     generateFor(keys, { full: !!(AUTO.autoGen && fileKey()), auto: true });
   }
   function autoTick() {
+    if (!tabActive()) return;
     AUTO.lastTick = Date.now(); saveAuto(); renderAuto();
     if (!AUTO.refresh || busy || !mcp || document.hidden) return;
     if (!J.loadedAt || Date.now() - J.loadedAt >= 10 * 60 * 1000) guardBoard();
@@ -2419,6 +2456,7 @@ return { exists: true, hashes };
 `;
   let pollT = 0, polling = false;
   async function pollEdits() {
+    if (!tabActive()) return;
     if (busy || polling || !mcp || document.hidden) return;
     const w = S.nodes.filter((x) => x.type === "image" && x.status === "waiting" && x.data.edit && x.data.edit.nodeId && !x.data.edit.consumed);
     if (!w.length) return;
