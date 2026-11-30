@@ -137,6 +137,10 @@ svg.i { width: 16px; height: 16px; flex: none; }
 .editbox { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); }
 .editbox .etitle { font-weight: 700; font-size: 13px; }
 .editbox .ehint { font-size: 11px; color: var(--muted); }
+.editbox .epreview { position: relative; width: 100%; aspect-ratio: 4 / 5; border-radius: 8px; overflow: hidden; background: var(--panel-2); display: grid; place-items: center; border: 1px solid var(--line); }
+.editbox .epreview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.editbox .epreview > span:first-child { font-size: 12px; color: var(--muted); }
+.editbox .etag { position: absolute; left: 6px; bottom: 6px; font-size: 10px; padding: 2px 6px; border-radius: 6px; background: rgba(0,0,0,.6); color: #fff; }
 .editbox ol { margin: 0; padding-left: 18px; font-size: 12px; display: grid; gap: 2px; }
 .editbox .editprompt { width: 100%; font-size: 12px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); resize: vertical; }
 .editbox a.chipbtn { text-decoration: none; color: var(--text); }
@@ -2444,7 +2448,8 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
       const changed = (r.hashes || []).join() !== (ed.hashes || []).join();
       if (!changed) { if (n.data.editCheck) { n.data.editCheck = false; toast("这张图看起来还没改：请先在 Figma 里选中它，用「改图」生成后再点继续", true); } throw { code: "waiting_edit" }; }
       ed.consumed = true;
-      n.data.results = [{ nodeId: ed.nodeId, thumb: "", ratio: "" }]; n.data.sel = 0;
+      n.data.results = [{ nodeId: ed.nodeId, thumb: "", ratio: ed.ratio || "" }]; n.data.sel = 0;
+      loadThumb(n, ed.nodeId, (src, ratio) => { if (n.data.results[0]) { n.data.results[0].thumb = src; n.data.results[0].ratio = ratio; } });
       return Object.assign({}, up.out, { imageNodeId: ed.nodeId, edited: true, bannerId: ed.bannerId || null, templateBuilt: !!ed.bannerId });
     }
     if (pnode && pnode.data.tpl && !n.data.tplFailed) {
@@ -2550,13 +2555,32 @@ for (const id of ids) {
 }
 return { removed };
 `;
+  // 从 Figma 导出图层的小预览图（页面不能直接加载 Figma 的图片地址，所以通过连接器导出成数据）
+  const THUMB_CODE = `
+const n = await figma.getNodeByIdAsync(__ID__);
+if (!n || n.removed || !("exportAsync" in n)) return { error: "missing" };
+const bytes = await n.exportAsync({ format: "JPG", constraint: { type: "WIDTH", value: 360 } });
+return { b64: figma.base64Encode(bytes), w: Math.round(n.width), h: Math.round(n.height) };
+`;
+  const thumbLoading = new Set();
+  async function loadThumb(n, nodeId, after) {
+    if (!nodeId || thumbLoading.has(nodeId) || !mcp || !fileKey()) return;
+    thumbLoading.add(nodeId);
+    try {
+      const { payload } = await call("Figma", "use_figma", { fileKey: fileKey(), description: "导出预览小图", code: THUMB_CODE.replace("__ID__", JSON.stringify(nodeId)) });
+      if (payload && payload.b64) { after("data:image/jpeg;base64," + payload.b64, payload.w && payload.h ? payload.w + " / " + payload.h : ""); save(); paint(n); }
+    } catch { /* 预览失败不影响流程 */ } finally { thumbLoading.delete(nodeId); }
+  }
   function editPanel(n) {
     const ed = n.data.edit || {};
     const box = h("div", { class: "editbox" });
+    if (ed.nodeId && !ed.thumb) loadThumb(n, ed.nodeId, (src, ratio) => { ed.thumb = src; ed.ratio = ratio; });
     const ta = h("textarea", { class: "editprompt", rows: 6, readonly: true, "aria-label": "改图提示词" }); ta.value = ed.prompt || "";
     const copy = h("button", { class: "chipbtn", onclick: async () => { try { await navigator.clipboard.writeText(ta.value); toast("改图提示词已复制"); } catch { ta.select(); toast("请手动复制选中的提示词"); } } }, "复制改图提示词");
     box.append(
       h("div", { class: "etitle" }, "在 Figma 里改 Coco 图"),
+      h("div", { class: "epreview", style: ed.ratio ? `aspect-ratio:${ed.ratio}` : "" }, ed.thumb ? h("img", { src: ed.thumb, alt: "待改的 Coco 图层预览" }) : h("span", {}, "正在读取预览…"),
+        h("span", { class: "etag" }, "待改：改好后这里会换成结果图")),
       h("ol", {},
         h("li", {}, "打开 Figma，选中图层「", h("b", {}, "Coco 改图 · …"), "」（提示词也放在它下方）"),
         h("li", {}, "点「Edit with prompt / 使用提示编辑」，粘贴下面的提示词，生成"),
