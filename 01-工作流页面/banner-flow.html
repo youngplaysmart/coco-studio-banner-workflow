@@ -17,7 +17,7 @@
   --text: #1C1B22; --muted: #66636F; --faint: #96939E;
   --accent: #6D4AE0; --accent-soft: rgba(109, 74, 224, .12); --on-accent: #FFFFFF;
   --ok: #24864A; --ok-soft: rgba(36, 134, 74, .12); --warn: #A86500; --warn-soft: rgba(168, 101, 0, .12); --danger: #C62828;
-  --c-jira: #2563EB; --c-split: #6B6872; --c-prompt: #6D4AE0; --c-image: #0F8A7A; --c-compose: #B86E00;
+  --c-board: #C026D3; --c-jira: #2563EB; --c-split: #4D7C0F; --c-prompt: #6D4AE0; --c-image: #0F8A7A; --c-compose: #B86E00;
   --edge: #ABA8B5; --shadow: 0 1px 2px rgba(28,27,34,.06), 0 8px 24px rgba(28,27,34,.08);
   color-scheme: light;
 }
@@ -28,7 +28,7 @@
     --text: #EDEDF1; --muted: #9A9CA8; --faint: #6E707B;
     --accent: #B79CFF; --accent-soft: rgba(183, 156, 255, .14); --on-accent: #17121F;
     --ok: #6FD08C; --ok-soft: rgba(111, 208, 140, .14); --warn: #E9B860; --warn-soft: rgba(233, 184, 96, .14); --danger: #FF7A70;
-    --c-jira: #6EA1FF; --c-split: #B3B0BC; --c-prompt: #B79CFF; --c-image: #4FD1BE; --c-compose: #F2B35B;
+    --c-board: #E879F9; --c-jira: #6EA1FF; --c-split: #A3D65C; --c-prompt: #B79CFF; --c-image: #4FD1BE; --c-compose: #F2B35B;
     --edge: #4C4D57; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.35);
     color-scheme: dark;
   }
@@ -39,7 +39,7 @@
   --text: #EDEDF1; --muted: #9A9CA8; --faint: #6E707B;
   --accent: #B79CFF; --accent-soft: rgba(183, 156, 255, .14); --on-accent: #17121F;
   --ok: #6FD08C; --ok-soft: rgba(111, 208, 140, .14); --warn: #E9B860; --warn-soft: rgba(233, 184, 96, .14); --danger: #FF7A70;
-  --c-jira: #6EA1FF; --c-split: #B3B0BC; --c-prompt: #B79CFF; --c-image: #4FD1BE; --c-compose: #F2B35B;
+  --c-board: #E879F9; --c-jira: #6EA1FF; --c-split: #A3D65C; --c-prompt: #B79CFF; --c-image: #4FD1BE; --c-compose: #F2B35B;
   --edge: #4C4D57; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.35);
   color-scheme: dark;
 }
@@ -210,8 +210,8 @@ body.gesturing, body.gesturing * { user-select: none !important; -webkit-user-se
 body.gesturing .node, body.gesturing #viewport { cursor: grabbing !important; }
 .stage.moving #edges path.edge { pointer-events: none; }
 #edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-#edges path.edge { fill: none; stroke: var(--edge); stroke-width: 2; pointer-events: stroke; cursor: pointer; }
-#edges path.edge:hover, #edges path.edge.sel { stroke: var(--accent); stroke-width: 3; }
+#edges path.edge { fill: none; stroke: var(--ek, var(--edge)); stroke-opacity: .7; stroke-width: 2; pointer-events: stroke; cursor: pointer; }
+#edges path.edge:hover, #edges path.edge.sel { stroke: var(--accent); stroke-opacity: 1; stroke-width: 3; }
 #edges path.temp { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
 
 /* 浮层：步骤条 */
@@ -304,6 +304,13 @@ body.gesturing .node, body.gesturing #viewport { cursor: grabbing !important; }
   position: absolute; width: 320px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
 }
 .node.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
+/* 按卡片类型着色：顶部色条 + 标题区淡色底 + 类型标签 */
+.node { border-top: 4px solid var(--k); overflow: visible; }
+.node .head { background: color-mix(in srgb, var(--k) 10%, var(--panel)); border-radius: 10px 10px 0 0; }
+.node .sub { background: color-mix(in srgb, var(--k) 10%, var(--panel)); padding-top: 2px; }
+.node .sub .kind { padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--k) 18%, transparent); }
+.node .head .ico { width: 26px; height: 26px; border-radius: 8px; background: var(--k); color: var(--panel); }
+.node .head .ico svg { width: 15px; height: 15px; }
 .node[data-type="prompt"] { width: 360px; }
 .node[data-type="image"] { width: 380px; }
 .head { display: flex; align-items: center; gap: 8px; padding: 12px 10px 10px 14px; cursor: grab; user-select: none; }
@@ -348,7 +355,7 @@ body.gesturing .node, body.gesturing #viewport { cursor: grabbing !important; }
 .thumb .pick { position: absolute; right: 4px; top: 4px; font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--c-image); color: #0B1F1C; }
 a.link { color: var(--accent); text-decoration: none; font-weight: 500; }
 a.link:hover { text-decoration: underline; }
-.port { position: absolute; top: 20px; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); border: 2px solid var(--k); cursor: crosshair; }
+.port { position: absolute; top: 20px; width: 14px; height: 14px; border-radius: 50%; background: var(--k); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--k); cursor: crosshair; }
 .port.in { left: -8px; }
 .port.out { right: -8px; }
 .port::after { content: ""; position: absolute; inset: -8px; }
@@ -564,7 +571,7 @@ a.link:hover { text-decoration: underline; }
   };
   const svg = (k, cls = "i") => `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true">${IC[k]}</svg>`;
   const TYPES = {
-    board:   { label: "Jira 工单看板", color: "var(--c-jira)",  hint: "统计、你负责的单、挑选生成", input: false },
+    board:   { label: "Jira 工单看板", color: "var(--c-board)",  hint: "统计、你负责的单、挑选生成", input: false },
     jira:    { label: "Jira 需求",   color: "var(--c-jira)",    hint: "读取需求与附件", input: true },
     split:   { label: "需求拆解",    color: "var(--c-split)",   hint: "Claude 拆出每张图", input: true },
     prompt:  { label: "画面提示词",  color: "var(--c-prompt)",  hint: "画面描述、文案和尺寸", input: true },
@@ -1535,6 +1542,7 @@ return { bannerId: out.id, width: out.width, height: out.height };
       const f = byId(e.from), t = byId(e.to); if (!f || !t) continue;
       const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
       p.setAttribute("class", "edge" + (selEdge === e.id ? " sel" : ""));
+      { const src = byId(e.from); if (src && TYPES[src.type]) p.style.setProperty("--ek", TYPES[src.type].color); }
       p.setAttribute("d", curve(portPos(f, "out"), portPos(t, "in")));
       p.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); selEdge = e.id; select(null); drawEdges(); toast("已选中连线，按 Delete 删除"); });
       sv.append(p); edgePaths.set(e.id, p);
