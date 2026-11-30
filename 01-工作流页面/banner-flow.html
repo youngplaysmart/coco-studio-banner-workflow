@@ -137,6 +137,7 @@ svg.i { width: 16px; height: 16px; flex: none; }
 .editbox { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); }
 .editbox .etitle { font-weight: 700; font-size: 13px; }
 .editbox .ehint { font-size: 11px; color: var(--muted); }
+.editbox.gone { border-color: var(--danger); background: transparent; }
 .editbox .epreview { position: relative; width: 100%; aspect-ratio: 4 / 5; border-radius: 8px; overflow: hidden; background: var(--panel-2); display: grid; place-items: center; border: 1px solid var(--line); }
 .editbox .epreview img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .editbox .epreview > span:first-child { font-size: 12px; color: var(--muted); }
@@ -1183,6 +1184,7 @@ if (P.templateId) {
   const isInfo = (s) => /\\b\\d{1,2}[:.]\\d{2}\\b|\\b(MON|TUE|WED|THU|FRI|SAT|SUN)\\b|\\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\\b|\\bWAT\\b|\\bUTC\\b/i.test(s);
   const block = [];
   if (P.title) block.push(makeText(P.title, "h1", "主标题（可编辑）"));
+  else { const ph = makeText(sports ? "TEAM A vs TEAM B" : "HEADLINE", "h1", "主标题（待填写）"); ph.opacity = 0.35; block.push(ph); }   // 需求没给标题：放占位，按规范的位置和字体直接改字即可
   if (P.subtitle) block.push(makeText(P.subtitle, sports && isInfo(P.subtitle) ? "info" : "h2", sports && isInfo(P.subtitle) ? "信息行（可编辑）" : "副标题（可编辑）"));
   // 免责声明：Bold 700 · wdth 100 · 20–22px · 大写
   await figma.loadFontAsync(FAM === "Google Sans Flex" ? { family: FAM, style: "Bold" } : { family: FAM, style: "Bold" });
@@ -2517,6 +2519,10 @@ return { exists: true, hashes };
       const fk = fileKey(); if (!fk) return;
       const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "检查 Coco 改图是否完成", code: EDIT_CHECK_MANY_CODE.replace("__IDS__", JSON.stringify(w.map((x) => x.data.edit.nodeId))) });
       const map = (payload && payload.results) || {};
+      // 改图图层已经不在 Figma 里（比如被清理掉）：标出来，提供重新创建或清理
+      const gone = w.filter((x) => x.data.edit.nodeId in map && map[x.data.edit.nodeId] === null);
+      for (const n of gone) { n.data.edit.missing = true; paint(n); }
+      if (gone.length) { save(); }
       const doneOnes = w.filter((x) => map[x.data.edit.nodeId] && (map[x.data.edit.nodeId] || []).join() !== (x.data.edit.hashes || []).join());
       if (doneOnes.length && !busy) {
         toast(`检测到 ${doneOnes.length} 张 Coco 图已在 Figma 里改好，正在继续合成`);
@@ -2563,18 +2569,28 @@ const bytes = await n.exportAsync({ format: "JPG", constraint: { type: "WIDTH", 
 return { b64: figma.base64Encode(bytes), w: Math.round(n.width), h: Math.round(n.height) };
 `;
   const thumbLoading = new Set();
-  async function loadThumb(n, nodeId, after) {
+  async function loadThumb(n, nodeId, after, onMissing) {
     if (!nodeId || thumbLoading.has(nodeId) || !mcp || !fileKey()) return;
     thumbLoading.add(nodeId);
     try {
       const { payload } = await call("Figma", "use_figma", { fileKey: fileKey(), description: "导出预览小图", code: THUMB_CODE.replace("__ID__", JSON.stringify(nodeId)) });
       if (payload && payload.b64) { after("data:image/jpeg;base64," + payload.b64, payload.w && payload.h ? payload.w + " / " + payload.h : ""); save(); paint(n); }
+      else if (payload && payload.error === "missing" && onMissing) onMissing();
     } catch { /* 预览失败不影响流程 */ } finally { thumbLoading.delete(nodeId); }
   }
   function editPanel(n) {
     const ed = n.data.edit || {};
     const box = h("div", { class: "editbox" });
-    if (ed.nodeId && !ed.thumb) loadThumb(n, ed.nodeId, (src, ratio) => { ed.thumb = src; ed.ratio = ratio; });
+    if (ed.missing) {
+      box.classList.add("gone");
+      box.append(h("div", { class: "etitle" }, "Figma 里的改图图层已不存在"),
+        h("div", { class: "ehint" }, "可能已经被清理或删除。如果这张图已经做好，可以直接清理这组卡片；需要重做就重新创建改图图层。"),
+        h("div", { class: "acts" },
+          h("button", { class: "chipbtn primary-chip", onclick: () => { n.data.edit = null; n.status = "idle"; n.error = ""; paint(n); save(); runFrom(n); } }, "重新创建改图图层"),
+          h("button", { class: "chipbtn", onclick: () => { const j = S.nodes.find((x) => x.type === "jira" && branchOf(x).includes(n)); if (j) cleanup(branchOf(j).filter((m) => m.type !== "board").map((m) => m.id), "sel"); } }, "清理这组卡片")));
+      return box;
+    }
+    if (ed.nodeId && !ed.thumb) loadThumb(n, ed.nodeId, (src, ratio) => { ed.thumb = src; ed.ratio = ratio; }, () => { ed.missing = true; paint(n); save(); });
     const ta = h("textarea", { class: "editprompt", rows: 6, readonly: true, "aria-label": "改图提示词" }); ta.value = ed.prompt || "";
     const copy = h("button", { class: "chipbtn", onclick: async () => { try { await navigator.clipboard.writeText(ta.value); toast("改图提示词已复制"); } catch { ta.select(); toast("请手动复制选中的提示词"); } } }, "复制改图提示词");
     box.append(
