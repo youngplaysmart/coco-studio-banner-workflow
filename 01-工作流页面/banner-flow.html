@@ -1014,11 +1014,11 @@ a.link:hover { text-decoration: underline; }
         if (!hit) throw new Error("没有找到可访问的 Jira 站点");
         cloudId = hit.id;
       }
-      const r = await call("Atlassian Rovo", "getJiraIssue", { cloudId, issueIdOrKey: key, fields: ["summary", "description", "attachment", "status"], responseContentFormat: "markdown" });
+      const r = await call("Atlassian Rovo", "getJiraIssue", { cloudId, issueIdOrKey: key, fields: ["summary", "description", "attachment", "status", "created"], responseContentFormat: "markdown" });
       const payload = [r.payload, r.alt].find((x) => x && typeof x === "object" && (x.fields || x.key)) || {};
       const f = payload.fields || payload;
       const desc = String(f.description || "").replace(/!\[[^\]]*\]\(blob:[^)]*\)/g, "").replace(/\n{3,}/g, "\n\n").trim();
-      return { key: (payload && payload.key) || key, summary: f.summary || "", description: desc, status: f.status && f.status.name, images: (f.attachment || []).filter((a) => /^image\//.test(a.mimeType || "")).length };
+      return { key: (payload && payload.key) || key, summary: f.summary || "", description: desc, status: f.status && f.status.name, created: f.created || "", images: (f.attachment || []).filter((a) => /^image\//.test(a.mimeType || "")).length };
     },
     async split(n, up) {
       try { await loadCatalog(); } catch { /* 版式库读不到时自动排版 */ }
@@ -1085,7 +1085,7 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       const latest = pnode ? { title: pnode.data.title, subtitle: pnode.data.subtitle === SUBLINE_HINT ? "" : pnode.data.subtitle } : {};
       if (n.data.template && !tpl) throw new Error("模板链接里没有 node-id：在 Figma 里右键帧 → 复制链接");
       const params = { category: categoryOf(pnode, up.out), imageNodeId: up.out.imageNodeId, imageHash: up.out.imageHash || null, cleanSource: !!(up.data.edit && up.data.edit.nodeId === up.out.imageNodeId && !up.data.edit.bannerId), targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
-      const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "把生成的背景图合成为 Banner", code: PLACE_LIB + COMPOSE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
+      const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "把生成的背景图合成为 Banner", code: placeLib(params.key) + COMPOSE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
       const r = payload && typeof payload === "object" ? payload : {};
       if (!r.bannerId) throw new Error("Figma 没有返回合成结果：" + JSON.stringify(payload).slice(0, 300));
       n.data.ver = (n.data.ver || 0) + 1;
@@ -1102,7 +1102,7 @@ if (!img && !P.imageHash) throw new Error("找不到生成的图片 " + P.imageN
 let imgPage = img; while (imgPage && imgPage.type !== "PAGE") imgPage = imgPage.parent;
 const page = await mainPageOf(P.targetNodeId, imgPage);
 const pp = await procPage(page);
-// 生成图（默认落在文件第一页）挪进「生图过程」页对应工单的分区
+// 生成图（默认落在文件第一页）挪进同一页该工单行里的「生图过程」分区
 if (img && !P.cleanSource && !(img.parent && img.parent.type === "SECTION" && imgPage.id === pp.id)) { await figma.setCurrentPageAsync(pp); putColumn(ticketSection(pp, P.key, "生图过程"), [img]); restack(pp); }
 await figma.setCurrentPageAsync(page);
 const fillOf = (n) => ("fills" in n && Array.isArray(n.fills)) ? [...n.fills].reverse().find((f) => f.type === "IMAGE" && f.visible !== false) : null;
@@ -1208,14 +1208,14 @@ if (P.templateId) {
 }
 out.name = "Banner · " + (P.key ? P.key + " · " : "") + P.baseName + " · " + Math.round(out.width) + "×" + Math.round(out.height) + (P.version > 1 ? " · v" + P.version : "");
 if (img) img.name = "生成图 · " + (P.key ? P.key + " · " : "") + P.baseName;
-// 成品放进主页面「工单 · 成品」分区（重新合成的新版排在同一分区右侧）
+// 成品放进该工单行里的「成品」分区（重新合成的新版排在同一分区右侧）
 putColumn(ticketSection(page, P.key, "成品"), [out]); restack(page);
 // Coco 改图已合成进 Banner：删除单独的 Coco 图层和它的改图提示词（Banner 里的图不受影响）
 if (P.cleanSource && img) {
   for (const pg of [pp, page]) { const note = pg.findOne((x) => x.type === "TEXT" && x.name === "改图提示词 · " + img.id); if (note) note.remove(); }
   const sec = img.parent && img.parent.type === "SECTION" ? img.parent : null;
   img.remove();
-  if (sec && !sec.children.length) { sec.remove(); restack(pp); }
+  if (sec && !sec.children.length) { const row = sec.parent; sec.remove(); if (row && row.type === "SECTION") layoutRow(row); restack(pp); }
 }
 return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgFill.imageHash };
 `;
@@ -1972,7 +1972,7 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
       key: it.key, summary: f.summary || "",
       status: f.status ? f.status.name : "", cat: f.status && f.status.statusCategory ? f.status.statusCategory.key : "",
       assignee: f.assignee ? f.assignee.displayName : "", aid: f.assignee ? f.assignee.accountId : "",
-      due: f.duedate || "", priority: f.priority ? f.priority.name : "",
+      due: f.duedate || "", priority: f.priority ? f.priority.name : "", created: f.created || "",
     };
   }
   const saveJ = () => store(JKEY, Object.assign({}, J, { search: "" }));
@@ -1986,7 +1986,7 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
       if (!J.me) {
         try { const { payload, alt } = await call("Atlassian Rovo", "atlassianUserInfo", {}); const u = [payload, alt].find((x) => x && (x.account_id || x.accountId)); J.me = u ? { id: u.account_id || u.accountId, name: u.name || u.displayName || u.nickname || "我" } : null; } catch { J.me = null; }
       }
-      const fields = ["summary", "status", "assignee", "duedate", "priority"];
+      const fields = ["summary", "status", "assignee", "duedate", "priority", "created"];
       let token = null, all = [], total = 0;
       for (let page = 0; page < 5; page++) {
         const input = { cloudId, jql, fields, maxResults: 100, responseContentFormat: "markdown" };
@@ -2469,7 +2469,7 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
       }
     }
     const name = "Coco 改图 · " + (jiraKeyOf(n) ? jiraKeyOf(n) + " · " : "") + (up.out.name || "Banner");
-    const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "复制 Coco 母版图层用于改图", code: PLACE_LIB + EDIT_CLONE_CODE.replace("__PARAMS__", JSON.stringify({ key: jiraKeyOf(n), masterId: cocoMaster(), targetNodeId: nodeIdFromLink(S.file), name, prompt: editPromptFor(up.out), ratio: (up.out.width || 3) / (up.out.height || 4) })) });
+    const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "复制 Coco 母版图层用于改图", code: placeLib(jiraKeyOf(n)) + EDIT_CLONE_CODE.replace("__PARAMS__", JSON.stringify({ key: jiraKeyOf(n), masterId: cocoMaster(), targetNodeId: nodeIdFromLink(S.file), name, prompt: editPromptFor(up.out), ratio: (up.out.width || 3) / (up.out.height || 4) })) });
     const r = payload && typeof payload === "object" ? payload : {};
     if (!r.nodeId) throw new Error("没能复制 Coco 母版图层：" + JSON.stringify(payload).slice(0, 200));
     n.data.edit = { nodeId: r.nodeId, hashes: r.hashes || [], prompt: editPromptFor(up.out), consumed: false };
@@ -2610,35 +2610,64 @@ return { b64: figma.base64Encode(bytes), w: Math.round(n.width), h: Math.round(n
   }
 
 
-  // 摆放规则：成品放在链接所在页的「工单 · 成品」分区；生成图、Coco 改图和提示词放在「生图过程（自动生成）」页的「工单 · 生图过程」分区
+  // 摆放规则：所有内容都在链接所在页（默认「AI生成图片」）。每个工单一行「日期 · 单号 · 标题」，
+  // 行内左边「成品」、右边「生图过程」（生成图、Coco 改图和提示词）；行按 Jira 创建日期从新到旧，同一天按单号从大到小
   const PLACE_LIB = `
-const PROC_PAGE = "生图过程（自动生成）";
 async function mainPageOf(targetNodeId, fallback) {
   let t = targetNodeId ? await figma.getNodeByIdAsync(targetNodeId) : null;
   while (t && t.type !== "PAGE") t = t.parent;
   return t || fallback || figma.currentPage;
 }
-async function procPage(mainPage) {
-  let p = figma.root.children.find((x) => x.name === PROC_PAGE);
-  if (!p) { p = figma.createPage(); p.name = PROC_PAGE; figma.root.insertChild(figma.root.children.indexOf(mainPage) + 1, p); }
-  await p.loadAsync(); return p;
+// 生图过程和成品合并在同一页
+async function procPage(mainPage) { return mainPage; }
+const KIND_ORDER = (n) => /^成品/.test(n.name) ? 0 : /^生图过程/.test(n.name) ? 1 : 2;
+const keyIn = (n) => { const m = n.name.match(/[A-Z][A-Z0-9]+-\\d+/); return m ? m[0] : null; };
+const isOldKind = (n) => / · (成品|生图过程)/.test(n.name);
+const isRow = (n) => n.type === "SECTION" && !/^Coco 母版/.test(n.name) && !isOldKind(n) && !!keyIn(n);
+function rowName(key) {
+  const m = (typeof TICKET_META !== "undefined" && TICKET_META) || {};
+  return [m.date, key, m.title].filter(Boolean).join(" · ").slice(0, 100);
 }
-function restack(page) {
-  const secs = page.children.filter((n) => n.type === "SECTION" && !/^Coco 母版/.test(n.name)).sort((a, b) => a.y - b.y);
-  if (!secs.length) return; let y = secs[0].y;
-  for (const s of secs) { s.y = y; y += s.height + 200; }
+function nameCount(s, kind) { s.name = kind + "（" + s.children.filter((k) => k.type !== "TEXT").length + "）"; }
+function layoutRow(r) {
+  const subs = r.children.filter((n) => n.type === "SECTION").sort((a, b) => KIND_ORDER(a) - KIND_ORDER(b));
+  let x = 80, h = 0;
+  for (const s of subs) { s.x = x; s.y = 100; x += s.width + 160; h = Math.max(h, s.height); }
+  r.resizeWithoutConstraints(Math.max(1200, x - 160 + 80), Math.max(600, h + 180));
+}
+function ticketRow(page, key) {
+  key = key || "未关联工单";
+  let r = page.children.find((n) => n.type === "SECTION" && !isOldKind(n) && (keyIn(n) === key || (key === "未关联工单" && n.name.includes(key))));
+  if (!r) {
+    const rows = page.children.filter(isRow);
+    r = figma.createSection(); page.appendChild(r); r.name = rowName(key);
+    r.x = rows.length ? Math.min(...rows.map((n) => n.x)) : 1557;
+    r.y = rows.length ? Math.min(...rows.map((n) => n.y)) - 1 : 0;
+    r.resizeWithoutConstraints(1200, 600);
+  } else if (!/^\\d{4}-\\d{2}-\\d{2}/.test(r.name) && typeof TICKET_META !== "undefined" && TICKET_META && TICKET_META.date) r.name = rowName(key);
+  // 旧格式的「单号 · 成品 / 生图过程」分区并进这一行
+  for (const o of page.children.filter((n) => n.type === "SECTION" && isOldKind(n) && keyIn(n) === key)) {
+    const kind = / · 成品/.test(o.name) ? "成品" : "生图过程";
+    r.appendChild(o); nameCount(o, kind);
+  }
+  return r;
 }
 function ticketSection(page, key, kind) {
-  const prefix = (key || "未关联工单") + " · " + kind;
-  let s = page.children.find((n) => n.type === "SECTION" && n.name.startsWith(prefix));
-  if (!s) {
-    const secs = page.children.filter((n) => n.type === "SECTION" && !/^Coco 母版/.test(n.name));
-    s = figma.createSection(); s.name = prefix; page.appendChild(s);
-    s.x = secs.length ? Math.min(...secs.map((n) => n.x)) : 0;
-    s.y = secs.length ? Math.min(...secs.map((n) => n.y)) - 1 : 0;   // 新工单放在最上面
-    s.resizeWithoutConstraints(1200, 600);
-  }
+  const r = ticketRow(page, key);
+  let s = r.children.find((n) => n.type === "SECTION" && n.name.startsWith(kind));
+  if (!s) { s = figma.createSection(); s.name = kind; r.appendChild(s); s.resizeWithoutConstraints(1200, 600); layoutRow(r); }
   return s;
+}
+function restack(page) {
+  const rows = page.children.filter(isRow);
+  if (!rows.length) return;
+  const info = (n) => { const d = (n.name.match(/^(\\d{4}-\\d{2}-\\d{2})/) || [])[1] || "9999-99-99"; const k = keyIn(n) || ""; return { d, num: +(k.split("-")[1] || 0) }; };
+  rows.sort((a, b) => { const A = info(a), B = info(b); return A.d < B.d ? 1 : A.d > B.d ? -1 : B.num - A.num; });
+  const x = Math.min(...rows.map((n) => n.x));
+  let y = Math.min(...rows.map((n) => n.y));
+  for (const r of rows) { layoutRow(r); r.x = x; r.y = y; y += r.height + 200; }
+  // 不属于工单的分区（资料、早期测试）排在最后
+  for (const o of page.children.filter((n) => n.type === "SECTION" && !isRow(n) && !/^Coco 母版/.test(n.name))) { o.x = x; o.y = y; y += o.height + 200; }
 }
 function putColumn(s, nodes, prefix) {
   let cx = 120;
@@ -2647,10 +2676,23 @@ function putColumn(s, nodes, prefix) {
   for (const n of nodes) { s.appendChild(n); n.x = cx; n.y = cy; cy += n.height + 40; }
   let r = 0, b = 0; for (const k of s.children) { r = Math.max(r, k.x + k.width); b = Math.max(b, k.y + k.height); }
   s.resizeWithoutConstraints(Math.max(1200, r + 120), Math.max(600, b + 120));
-  const cnt = s.children.filter((k) => k.type !== "TEXT").length;
-  s.name = s.name.replace(/（\\d+[^）]*）$/, "") + "（" + cnt + "）";
+  nameCount(s, s.name.replace(/（\\d+[^）]*）$/, ""));
+  if (s.parent && s.parent.type === "SECTION") layoutRow(s.parent);
 }
 `;
+  // 每次写 Figma 前带上工单的日期和标题（用于行名和排序）
+  function ticketMeta(key) {
+    if (!key) return {};
+    const k = String(key).toUpperCase();
+    const fn = S.nodes.find((n) => n.type === "jira" && n.out && String(n.out.key || n.data.key || "").toUpperCase() === k);
+    const bi = (J.issues || []).find((x) => x.key === k);
+    const created = (fn && fn.out.created) || (bi && bi.created) || "";
+    const title = (fn && fn.out.summary) || (bi && bi.summary) || "";
+    let date = "";
+    if (created) { const d = new Date(created); if (!isNaN(d)) date = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+    return { date, title };
+  }
+  const placeLib = (key) => "const TICKET_META = " + JSON.stringify(ticketMeta(key)) + ";\n" + PLACE_LIB;
 
 
   // ---------- 版式库：从 Design Library 调用合适的版式二创 ----------
@@ -2735,7 +2777,7 @@ return { items: out };
     const key = jiraKeyOf(n);
     const baseName = String((up.out && up.out.name) || "Banner").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40);
     const params = Object.assign({ compKey: pnode.data.tpl, mode, key, targetNodeId: nodeIdFromLink(S.file), title: pnode.data.title || "", subtitle: pnode.data.subtitle || "", baseName, version: (n.data.ver || 0) + 1 }, extra || {});
-    const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "调用版式库里的版式二创", code: PLACE_LIB + TEMPLATE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
+    const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "调用版式库里的版式二创", code: placeLib(params.key) + TEMPLATE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
     const r = payload && typeof payload === "object" ? payload : {};
     if (r.error === "LIB_UNAVAILABLE") throw Object.assign(new Error("版式库还没有发布：请在 Design Library 文件里点「资源 → 发布」，并在本文件的「资源 → 库」里启用它。这次先用自动排版。"), { code: "lib_unavailable" });
     if (!r.bannerId) throw new Error("版式二创失败：" + (r.error || JSON.stringify(payload).slice(0, 200)));
