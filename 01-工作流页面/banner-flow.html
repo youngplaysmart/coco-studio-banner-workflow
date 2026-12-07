@@ -1083,7 +1083,7 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       const fk = fileKey(); if (!fk) throw new Error("先在顶栏粘贴 Figma 文件链接");
       if (up.out.templateBuilt && up.out.bannerId) { n.data.ver = (n.data.ver || 0) + 1; return { bannerId: up.out.bannerId }; }
       const pn = ups(up).find((x) => x.type === "prompt");
-      if (pn && pn.data.tpl && !up.data.tplFailed) {
+      if (USE_TPL_IMPORT && pn && pn.data.tpl && !up.data.tplFailed) {
         try { const r = await buildFromTemplate(n, up, "image", { imageNodeId: up.out.imageNodeId }); n.data.ver = (n.data.ver || 0) + 1; return r; }
         catch (e) { if (e && e.code === "lib_unavailable") { up.data.tplFailed = true; toast(e.message, true); } else throw e; }
       }
@@ -1091,7 +1091,9 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       const pnode = ups(up).find((x) => x.type === "prompt");
       const latest = pnode ? { title: pnode.data.title, subtitle: pnode.data.subtitle === SUBLINE_HINT ? "" : pnode.data.subtitle, info: pnode.data.info || "", highlight: pnode.data.highlight || "", tag: pnode.data.tag || "" } : {};
       if (n.data.template && !tpl) throw new Error("模板链接里没有 node-id：在 Figma 里右键帧 → 复制链接");
-      const params = { category: categoryOf(pnode, up.out), imageNodeId: up.out.imageNodeId, imageHash: up.out.imageHash || null, cleanSource: !!(up.data.edit && up.data.edit.nodeId === up.out.imageNodeId && !up.data.edit.bannerId), targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", info: latest.info || "", highlight: latest.highlight || "", tag: latest.tag || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
+      try { await loadCatalog(); } catch { /* 版式库读不到时用默认版面 */ }
+      const ref = refFor(pnode, up.out.width, up.out.height, categoryOf(pnode, up.out));
+      const params = { ref, category: categoryOf(pnode, up.out), imageNodeId: up.out.imageNodeId, imageHash: up.out.imageHash || null, cleanSource: !!(up.data.edit && up.data.edit.nodeId === up.out.imageNodeId && !up.data.edit.bannerId), targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", info: latest.info || "", highlight: latest.highlight || "", tag: latest.tag || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
       const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "把生成的背景图合成为 Banner", code: placeLib(params.key) + COMPOSE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
       const r = payload && typeof payload === "object" ? payload : {};
       if (!r.bannerId) throw new Error("Figma 没有返回合成结果：" + JSON.stringify(payload).slice(0, 300));
@@ -1237,10 +1239,96 @@ if (P.templateId) {
   try {
     const comp = await figma.importComponentByKeyAsync(sports ? "950cdf6bfa348f6fe2539f832f6775f14f7f9955" : "70db9c9fe920b663ec0b8fafc0be13a96a852800");
     const lg = comp.createInstance(); out.appendChild(lg); lg.name = "BC Logo";
-    const lw = Math.round((sports ? 276 : 300) * k); lg.resize(lw, Math.round(lw * comp.height / comp.width));
+    const lw = Math.round((sports ? 276 : 300) * k); lg.rescale(lw / lg.width);   // 等比缩放（resize 不会缩放 Logo 内部图层，会被裁切）
     if (!land) { lg.x = Math.round((W - lw) / 2); lg.y = Math.round(54 * k); }
     else { lg.x = Math.round((sports ? 82 : 50) * k); lg.y = Math.round(60 * k); }
   } catch (e) { /* Logo 库不可用时跳过，设计师可手动补 */ }
+  // 参考版面（Design Library 里最接近的 Banner）：Logo、每行文字的位置、对齐、相对字号照它来；字体仍按字体规范
+  if (P.ref && P.ref.layout && P.ref.layout.els && P.ref.layout.els.length) {
+    const L = P.ref.layout, used = new Set();
+    const pick = (...roles) => { for (const r of roles) { const e = L.els.find((x) => x.role === r && !used.has(x)); if (e) { used.add(e); return e; } } return null; };
+    const isMatch = !!(h2 && h2.name.indexOf("对阵") === 0);
+    const pairs = [];
+    // 对阵先占参考里的对阵位；主标题再找标题位，找不到就放在整组文字上方
+    const h2e = h2 ? (isMatch ? pick("matchup", "h2") : pick("h2", "matchup")) : null;
+    if (h1) pairs.push([h1, "h1", pick("h1", "h2", "matchup")]);
+    if (h2) pairs.push([h2, "h2", h2e || pick("h1")]);
+    if (inf) pairs.push([inf, "info", pick("info")]);
+    if (tagNode) pairs.push([tagNode, "tag", pick("tag")]);
+    for (const n of block) if (!pairs.some((q) => q[0] === n)) pairs.push([n, "h2", null]);   // 占位标题等
+    const RANGE = sports ? { h1: [120, 160], h2: [80, 100], info: [36, 64], tag: [40, 48] } : { h1: [128, 168], h2: [48, 64], info: [36, 64], tag: [40, 48] };
+    const box = (bb) => ({ x: bb[0] / 100 * W, y: bb[1] / 100 * H, w: bb[2] / 100 * W, h: bb[3] / 100 * H });
+    const maxLines = (n, role) => role === "h1" ? Math.max(2, n.characters.split(String.fromCharCode(10)).length) : role === "h2" ? 2 : 1;
+    const fit = (n, role, min) => { const lead = n.lineHeight && n.lineHeight.unit === "PERCENT" ? n.lineHeight.value : 90; for (let i = 0; i < 14 && n.height > maxLines(n, role) * n.fontSize * lead / 100 * 1.15 && n.fontSize > min; i++) n.fontSize = Math.round(n.fontSize * 0.93); };
+    const vsFix = (n) => { if (!sports) return; const str = n.characters, low = str.toLowerCase(); let i = low.indexOf(" vs "); while (i >= 0) { n.setRangeFontSize(i + 1, i + 3, Math.round(n.fontSize * 0.8)); i = low.indexOf(" vs ", i + 3); } };
+    // Logo 位置和大小照参考
+    const lg = out.findOne((x) => x.name === "BC Logo");
+    if (lg && L.logo) { const r = box(L.logo); const lw = Math.round(r.w); lg.rescale(lw / lg.width); lg.x = Math.round(Math.abs(r.x + r.w / 2 - W / 2) < W * 0.06 ? (W - lw) / 2 : r.x); lg.y = Math.round(r.y); }
+    const placed = [];
+    const base = new Map(pairs.map((q) => [q[0], q[0].fontSize]));
+    let scale = 1;
+    for (let pass = 0; pass < 5; pass++) {
+      placed.length = 0;
+      for (const [n, role, e] of pairs) {
+        const rg = RANGE[role] || RANGE.h2;
+        if (e) {
+          const r = box(e.b);
+          const al = e.al === "RIGHT" ? "RIGHT" : e.al === "LEFT" ? "LEFT" : "CENTER";
+          const centered = al === "CENTER" && Math.abs(r.x + r.w / 2 - W / 2) < W * 0.08;
+          const tw = Math.round(centered ? W - pad * 2 : Math.min(W - r.x - pad, Math.max(r.w, textW)));
+          n.textAlignHorizontal = al;
+          const want = (e.fs || rg[1]) / 1000 * W * scale;
+          n.fontSize = Math.round(Math.max(rg[0] * k * 0.7, Math.min(rg[1] * k, want)));
+          n.resize(tw, n.height); n.textAutoResize = "HEIGHT"; fit(n, role, Math.round(rg[0] * k * 0.6)); vsFix(n);
+          n.x = Math.round(centered ? (W - tw) / 2 : r.x);
+          placed.push({ n, e, role, top: r.y, order: r.y });
+        } else {
+          n.fontSize = Math.round(base.get(n) * scale); fit(n, role, Math.round(rg[0] * k * 0.6));
+          placed.push({ n, e: null, role, top: null, order: role === "h1" ? -1 : 1e9 });
+        }
+      }
+      placed.sort((a, b) => a.order - b.order);
+      // 排法：分类标签固定在参考位置；其余文字保持参考里的先后和间距，整组按参考的锚点放（底部版面贴底，左侧版面居中）
+      const g = Math.round(16 * k);
+      const fixed = placed.filter((q) => q.e && q.role === "tag"), main = placed.filter((q) => q.e && q.role !== "tag");
+      const extraTop = placed.filter((q) => !q.e && q.order < 0), extraBot = placed.filter((q) => !q.e && q.order >= 0 && q.role !== "tag");   // 没有参考位的分类标签留在免责声明上方
+      for (const q of fixed) q.n.y = Math.round(q.top);
+      let cur = null;
+      if (main.length) {
+        const rb = main.map((q) => box(q.e.b));
+        const gaps = rb.map((r, i) => i ? Math.max(g, Math.min(Math.round(48 * k), r.y - (rb[i - 1].y + rb[i - 1].h))) : 0);
+        const T = main.reduce((a, q, i) => a + q.n.height + gaps[i], 0);
+        const rTop = rb[0].y, rBot = Math.max(...rb.map((r) => r.y + r.h));
+        let y = rBot > H * 0.78 ? rBot - T : (rTop + rBot) / 2 - T / 2;
+        main.forEach((q, i) => { y += gaps[i]; q.n.y = Math.round(y); y += q.n.height; });
+        cur = y;
+      }
+      // 参考里没有位置的行：对齐方式和宽度跟相邻那行一致，主标题放在整组上方，其余放在下方
+      const like = (n, m) => { if (!m) return; n.textAlignHorizontal = m.textAlignHorizontal; n.resize(m.width, n.height); n.textAutoResize = "HEIGHT"; n.x = m.x; };
+      let topY = main.length ? Math.min(...main.map((q) => q.n.y)) : H * 0.6;
+      for (const q of extraTop.reverse()) { like(q.n, main[0] && main[0].n); q.n.y = Math.round(topY - g - q.n.height); topY = q.n.y; }
+      for (const q of extraBot) { like(q.n, main.length ? main[main.length - 1].n : null); q.n.y = Math.round(cur == null ? H * 0.6 : cur + g); cur = q.n.y + q.n.height; }
+      const flow = main.concat(extraTop, extraBot);
+      if (cur == null) cur = flow.length ? Math.max(...flow.map((q) => q.n.y + q.n.height)) : 0;
+      const discTop = L.disc ? box(L.disc.b).y : disc.y;
+      const limit = Math.min(discTop, tagNode ? tagNode.y : H) - Math.round(18 * k);
+      const over = cur - limit;
+      if (over > 0) for (const q of flow) q.n.y -= Math.round(over);
+      const top = Math.min(...placed.map((q) => q.n.y));
+      const logoBottom = lg ? lg.y + lg.height + Math.round(24 * k) : Math.round(40 * k);
+      if (top >= logoBottom) break;
+      scale *= 0.9;   // 放不下：整体缩小一点再排
+    }
+    // 免责声明位置照参考
+    if (!L.disc && placed.length && placed.every((q) => q.n.textAlignHorizontal === "CENTER")) { disc.textAutoResize = "WIDTH_AND_HEIGHT"; disc.x = Math.round((W - disc.width) / 2); }
+    if (L.disc) { const r = box(L.disc.b); disc.textAutoResize = "WIDTH_AND_HEIGHT"; disc.textAlignHorizontal = "CENTER"; const cx = r.x + r.w / 2; disc.x = Math.round(Math.abs(cx - W / 2) < W * 0.08 ? (W - disc.width) / 2 : r.x); disc.y = Math.round(r.y); }
+    // 压暗方向跟文字区走：文字在左侧就从左往右压暗，在底部就从下往上
+    const cxs = placed.map((q) => q.n.x + q.n.width / 2), cys = placed.map((q) => q.n.y + q.n.height / 2);
+    const leftSide = land && cxs.reduce((a, v) => a + v, 0) / cxs.length < W * 0.42;
+    const topSide = cys.reduce((a, v) => a + v, 0) / cys.length < H * 0.4;
+    shade.fills = [{ type: "GRADIENT_LINEAR", gradientTransform: leftSide ? [[1, 0, 0], [0, 1, 0]] : topSide ? [[0, 1, 0], [-1, 0, 1]] : [[0, -1, 1], [1, 0, 0]],
+      gradientStops: [{ position: 0, color: { r: 0, g: 0, b: 0, a: 0.6 } }, { position: leftSide ? 0.62 : 0.55, color: { r: 0, g: 0, b: 0, a: 0 } }] }];
+  }
 }
 out.name = "Banner · " + (P.key ? P.key + " · " : "") + P.baseName + " · " + Math.round(out.width) + "×" + Math.round(out.height) + (P.version > 1 ? " · v" + P.version : "");
 if (img) img.name = "生成图 · " + (P.key ? P.key + " · " : "") + P.baseName;
@@ -2490,7 +2578,7 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
       loadThumb(n, ed.nodeId, (src, ratio) => { if (n.data.results[0]) { n.data.results[0].thumb = src; n.data.results[0].ratio = ratio; } });
       return Object.assign({}, up.out, { imageNodeId: ed.nodeId, edited: true, bannerId: ed.bannerId || null, templateBuilt: !!ed.bannerId });
     }
-    if (pnode && pnode.data.tpl && !n.data.tplFailed) {
+    if (USE_TPL_IMPORT && pnode && pnode.data.tpl && !n.data.tplFailed) {
       const prompt = editPromptFor(up.out) + "\n这是版式里的主视觉图：保持原图的构图、Coco 在画面中的位置和大小、以及给标题预留的空白区域不变。";
       const name = "Coco 改图 · " + (jiraKeyOf(n) ? jiraKeyOf(n) + " · " : "") + (up.out.name || "Banner");
       try {
@@ -2731,9 +2819,30 @@ function putColumn(s, nodes, prefix) {
   const placeLib = (key) => "const TICKET_META = " + JSON.stringify(ticketMeta(key)) + ";\n" + PLACE_LIB;
 
 
-  // ---------- 版式库：从 Design Library 调用合适的版式二创 ----------
+  // ---------- 版式库：Design Library 里的 Banner 作版面参考（字体按字体规范） ----------
   const DEFAULT_LIB = "DwOQaO0cWnPMjHAYqt1hga";
-  const CATKEY = "coco-lib-catalog-v3";
+  // 版式库只作版面参考（Logo、文字位置、对齐、相对字号）；不直接复制版式，避免带进旧字体
+  const USE_TPL_IMPORT = false;
+  // 给每张图挑最接近的参考版面：比例相同 → 同类（Sports / 其他）→ 文案角色对得上 → 拆解时选的版式优先
+  function refFor(pnode, W, H, category) {
+    const items = (CAT.items || []).filter((t) => t.layout && t.layout.els && t.layout.els.length && Math.abs(t.w / t.h - W / H) < 0.03);
+    if (!items.length) return null;
+    const d = (pnode && pnode.data) || {};
+    const want = { matchup: / vs\.? /i.test(" " + (d.subtitle || "") + " "), info: !!(d.info || ""), tag: !!(d.tag || ""), h2: !!(d.subtitle || "") };
+    const score = (t) => {
+      const roles = new Set(t.layout.els.map((e) => e.role));
+      let sc = 0;
+      if (d.tpl && t.key === d.tpl) sc += 100;
+      if (category === "sports" ? /sport/i.test(t.section) : !/sport/i.test(t.section)) sc += 20;
+      if (d.coco && /coco/i.test(t.section)) sc += 6;
+      for (const k of ["matchup", "info", "tag", "h2"]) { if (want[k] && roles.has(k)) sc += 5; if (!want[k] && roles.has(k)) sc -= 2; }
+      if (roles.has("h1")) sc += 3;
+      return sc;
+    };
+    const best = items.slice().sort((a, b) => score(b) - score(a))[0];
+    return { name: best.section + " · " + best.name, w: best.w, h: best.h, layout: best.layout };
+  }
+  const CATKEY = "coco-lib-catalog-v4";
   let CAT = load(CATKEY) || { fileKey: "", at: 0, items: [] };
   const libKey = () => { const v = String(S.libFile || DEFAULT_LIB); const m = v.match(/figma\.com\/(?:design|file)\/([A-Za-z0-9]{22,128})/); return m ? m[1] : v.trim(); };
   let catLoading = null;
@@ -2770,7 +2879,30 @@ for (const p of figma.root.children) {
       for (const b of txts) { const cy = b[1] + b[3] / 2; (cy < 35 ? groups.top : cy > 55 ? groups.bottom : groups.mid).push(b); }
       const text = ["top", "mid", "bottom"].map((k) => union(groups[k])).filter(Boolean);
       if (!logos.length && !text.length) continue;
-      out.push({ key: n.key, id: n.id, name: n.name, section: sec.name, w: Math.round(n.width), h: Math.round(n.height), texts: t, zones: { logo: union(logos), text } });
+      // 版面：每行文字的角色、位置、对齐和相对字号（只取版面，不取字体；字体按字体规范）
+      const R = (v) => Math.round(v * 10) / 10;
+      const maxFs = (x) => { try { return Math.max(...x.getStyledTextSegments(["fontSize"]).map((g) => g.fontSize)); } catch (e) { return typeof x.fontSize === "number" ? x.fontSize : 0; } };
+      const colOf = (x) => { try { const g = x.getStyledTextSegments(["fills"]); const f = g.map((q) => q.fills && q.fills[0]).find((f) => f && f.type === "SOLID"); return f ? f.color : null; } catch (e) { return null; } };
+      const isGreen = (c) => c && c.g > 0.75 && c.r < 0.4 && c.b < 0.7;
+      const dark = (c) => c && (0.3 * c.r + 0.59 * c.g + 0.11 * c.b) < 0.3;
+      const dateRe = /\\b\\d{1,2}[:.]\\d{2}\\b|\\b(MON|TUE|WED|THU|FRI|SAT|SUN)\\b|\\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\\b|\\bWAT\\b|\\bUTC\\b/i;
+      const els = [];
+      let disc = null;
+      for (const x of n.findAll((x) => x.type === "TEXT" && x.visible !== false && x.characters.trim())) {
+        const b = bx(x).map(R), fs = maxFs(x), c = colOf(x), str = x.characters.replace(/\\s+/g, " ").trim();
+        if (skip.test(str)) { disc = { b, al: x.textAlignHorizontal, fs: R(fs / W * 1000) }; continue; }
+        if (dark(c)) continue;                                  // 按钮上的字（深色）不算
+        let role = / vs\\.? /i.test(" " + str + " ") ? "matchup" : dateRe.test(str) ? "info" : (isGreen(c) && str.split(" ").length <= 2 && b[1] > 70 && fs <= 60) ? "tag" : "";
+        let tb = b;
+        if (role === "tag" && x.parent && x.parent.id !== n.id && x.parent.type !== "SECTION") tb = bx(x.parent).map(R);   // 标签连同图标的整块位置
+        els.push({ role, b: tb, al: x.textAlignHorizontal, fs: R(fs / W * 1000), green: !!isGreen(c), str: str.slice(0, 40) });
+      }
+      const free = els.filter((e) => !e.role && e.fs * W / 1000 >= 40).sort((a, b) => b.fs - a.fs);   // 小于 40px 的说明文字不算标题
+      if (free[0]) free[0].role = "h1";
+      if (free[1]) free[1].role = "h2";
+      const lgEl = n.findOne((x) => x.visible !== false && /logo/i.test(x.name) && x.width > 20 && !/crest|club|team/i.test(x.name));
+      const layout = { logo: lgEl ? bx(lgEl).map(R) : null, disc, els: els.filter((e) => e.role) };
+      out.push({ key: n.key, id: n.id, name: n.name, section: sec.name, w: Math.round(n.width), h: Math.round(n.height), texts: t, zones: { logo: union(logos), text }, layout });
     }
   }
 }
@@ -2780,7 +2912,7 @@ return { items: out };
   function catText() {
     if (!CAT.items.length) return "";
     const lines = CAT.items.map((t, i) => `T${i + 1} | ${t.section} | ${t.w}×${t.h} | ${(t.texts || []).join(" / ") || t.name}` + (t.zones && (t.zones.text || []).length ? ` | 文字区 ${(Array.isArray(t.zones.text[0]) ? t.zones.text : [t.zones.text]).map(rng).join(" + ")}` : "") + (t.zones && t.zones.logo ? ` | Logo ${rng(t.zones.logo)}` : "")).join("\n");
-    return "- 版式库（设计师挑选过的好版式，可二创）：\n" + lines + "\n- 每张图如果版式库里有尺寸相同、主题相近的版式，template 填它的编号（例如 \"T3\"），并把 width、height 设成该版式的尺寸；没有合适的就填空字符串。";
+    return "- 版式库（设计师挑选过的 Banner，合成时作版面参考）：\n" + lines + "\n- 每张图如果版式库里有尺寸相同、主题相近的版式，template 填它的编号（例如 \"T3\"），并把 width、height 设成该版式的尺寸；没有合适的就填空字符串。";
   }
   function tplFor(b) {
     const m = String(b.template || "").match(/^T(\d+)$/i); if (!m) return "";
@@ -2794,7 +2926,7 @@ return { items: out };
   function fillTplPicker(n, w) {
     const W = clampDim(n.data.width, 1600), H = clampDim(n.data.height, 900);
     const fit = CAT.items.filter((t) => sameRatio(t, W, H));
-    const sel = h("select", { "aria-label": "版式" }, h("option", { value: "" }, fit.length ? "不用版式（自动排版）" : (CAT.items.length ? "版式库里没有这个比例，自动排版" : "版式库未载入，自动排版")));
+    const sel = h("select", { "aria-label": "版式" }, h("option", { value: "" }, fit.length ? "自动挑最接近的参考版面" : (CAT.items.length ? "版式库里没有这个比例，按字体规范默认排版" : "版式库未载入，按字体规范默认排版")));
     const secs = [...new Set(fit.map((t) => t.section))];
     for (const sname of secs) sel.append(h("optgroup", { label: sname }, fit.filter((t) => t.section === sname).map((t) => { const o = h("option", { value: t.key }, tplLabel(t)); if (t.key === n.data.tpl) o.selected = true; return o; })));
     sel.addEventListener("change", () => {
@@ -2804,7 +2936,7 @@ return { items: out };
       for (const d of downs(n)) markStale(d);
       save(); snapshot(true);
     });
-    w.replaceChildren(h("span", {}, "版式（来自版式库，可二创）"), sel, h("small", { class: "tplnote" }, n.data.tpl ? "将调用这个版式：替换主视觉和标题文字" + (n.data.coco ? "；Coco 在版式主视觉上改图，构图和比例沿用版式" : "") : "选一个版式，构图、Coco 位置和尺寸都按版式来"));
+    w.replaceChildren(h("span", {}, "参考版面（来自 Design Library）"), sel, h("small", { class: "tplnote" }, (n.data.tpl ? "Logo、文字位置、对齐和字号比例按这个 Banner 排" : "合成时自动挑同比例、同类、文案行数最接近的 Banner 作参考") + "；字体一律按《Google Sans Flex 字体规范》"));
   }
   // 用版式生成 Banner：mode "coco" 时把主视觉留给 Figma 改图，mode "image" 时把生成图放进主视觉
   async function buildFromTemplate(n, up, mode, extra) {

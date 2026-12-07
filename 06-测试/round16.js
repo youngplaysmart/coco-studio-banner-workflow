@@ -8,7 +8,7 @@ const CAT = { fileKey: "DwOQaO0cWnPMjHAYqt1hga", at: Date.now(), items: [
   { key: "k2", id: "1:2", name: "BONUS", section: "BONUS", w: 1600, h: 900, texts: ["FREE SPINS"], zones: { logo: [3, 7, 19, 7], text: [[3, 30, 52, 38]] } } ] };
 const dom = new JSDOM(fs.readFileSync(require("path").join(__dirname,"../01-工作流页面/banner-flow.html"), "utf8"), { runScripts: "dangerously", pretendToBeVisual: true, url: "https://claude.ai/x", beforeParse(w) {
   w.ResizeObserver = class { observe(){} unobserve(){} };
-  w.localStorage.setItem("coco-lib-catalog-v3", JSON.stringify(CAT));
+  w.localStorage.setItem("coco-lib-catalog-v4", JSON.stringify(CAT));
   const mcp = { callTool: async (s, t, input) => { calls.push({ t, input }); await sleep(4);
     if (t === "getAccessibleAtlassianResources") return { payload: [{ id: "cid", url: "https://x", scopes: ["read:jira-work"] }], content: [] };
     if (t === "atlassianUserInfo") return { payload: { account_id: "ME", name: "young" }, content: [] };
