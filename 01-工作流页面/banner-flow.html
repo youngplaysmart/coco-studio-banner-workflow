@@ -750,7 +750,7 @@ a.link:hover { text-decoration: underline; }
       board: {},
       jira: { key: "" },
       split: { raw: "", style: "" },
-      prompt: { prompt: "", title: "", subtitle: "", layout: "", width: 1600, height: 900, feedback: "", coco: false, tpl: "", tplName: "", zone: "", category: "" },
+      prompt: { prompt: "", title: "", subtitle: "", info: "", highlight: "", tag: "", layout: "", width: 1600, height: 900, feedback: "", coco: false, tpl: "", tplName: "", zone: "", category: "" },
       image: { model: MODELS[0], count: 1, results: [], sel: 0 },
       compose: { template: "", replaceText: true },
     }[type], d);
@@ -887,7 +887,9 @@ a.link:hover { text-decoration: underline; }
       b.append(field(n, "prompt", "画面提示词", "textarea", { rows: 6 }));
       b.append(h("div", { class: "row2" }, field(n, "width", "宽（px）", "number", { min: 64, max: 4096 }), field(n, "height", "高（px）", "number", { min: 64, max: 4096 })));
       b.append(field(n, "title", "主标题（合成时叠成可编辑文字）"));
-      b.append(field(n, "subtitle", "副标题"));
+      b.append(field(n, "subtitle", "副标题 / 对阵（Sports 例：LIVERPOOL vs MAN UNITED）"));
+      b.append(field(n, "info", "信息行：日期、时间（品牌绿，例：SAT 21 NOV | 2:00 PM WAT）"));
+      b.append(h("div", { class: "row2" }, field(n, "highlight", "品牌绿突出的词（标题里的原文）"), field(n, "tag", "分类标签（Casino，例：CASINO）")));
       const cb = h("input", { type: "checkbox" }); cb.checked = !!n.data.coco;
       cb.addEventListener("change", () => { n.data.coco = cb.checked; if (n.status === "done") { n.status = "stale"; paint(n); } for (const d of downs(n)) markStale(d); save(); snapshot(true); });
       b.append(h("label", { class: "cocorow", title: "勾选后，生图时自动附上 Coco 的标准外观描述，改写提示词时也会把标准形象图交给 Claude" },
@@ -1027,10 +1029,15 @@ a.link:hover { text-decoration: underline; }
       let banners;
       if (sample) {
         const res = await sample.json(`你是营销 Banner 的需求拆解助手。把下面的需求拆成需要制作的每一张图。
-只回复 JSON：{"banners":[{"name":"简短图名","width":1600,"height":900,"title":"主标题原文","subtitle":"副标题原文","layout":"一句话说明画面布局和需要放的内容","coco":false,"template":"","zone":"P_BOTTOM","category":"sports","prompt":"English image prompt"}]}
+只回复 JSON：{"banners":[{"name":"简短图名","width":1600,"height":900,"title":"主标题","subtitle":"副标题或对阵","info":"日期时间信息行","highlight":"标题里用品牌绿突出的词","tag":"CASINO","layout":"一句话说明画面布局和需要放的内容","coco":false,"template":"","zone":"P_BOTTOM","category":"sports","prompt":"English image prompt"}]}
 规则：
 - 尺寸用需求里写明的；没写时按平台常见尺寸，仍不确定就用 1080×1440。
-- title、subtitle 照抄需求原文，没有就用空字符串。
+- 文案按《BC.GAME Banner 字体规范》分角色（全部英文大写排版）：
+  · title＝主标题 H1：需求里有文案就照抄；需求没给文案时，按需求内容写一个 2–4 个英文单词的短标题（例 "PREMIER LEAGUE NIGHTS"、"EARLY PAYOUT"），不要编造球队名、日期、赔率、金额。
+  · subtitle：Sports 填对阵（"LIVERPOOL vs MAN UNITED"，"vs" 小写）或一句短副标题；Casino 填一句短副标题（"TRANSPARENT & SECURE"）。需求里没有就空字符串，不要编造。
+  · info：比赛日期、时间（"SAT 21 NOV | 2:00 PM WAT"），只照抄需求，没有就空字符串。
+  · highlight：title 里最关键的一个词或短语（必须是 title 里的原文），会用品牌绿 #24EE89 突出；没有合适的就空字符串。
+  · tag：只有 casino 填分类标签（"CASINO"、"SLOTS"、"COMMUNITY" 等），sports 填空字符串。
 ${catText()}
 - 需求里提到 Coco、IP、吉祥物或角色时，coco 为 true：prompt 里用 "Coco" 指代它，写 Coco 的动作、姿势、表情、在画面中的位置与大小，以及一身适合这个场景的服装（例如球场就穿纯色球衣，周年庆就穿派对礼服；服装上不能有文字和数字，可以有真实球队队徽，不能有任何 BC 相关标志，不要用原来的橙色卫衣）；不要描述它的五官、肤色和体型（会按品牌标准保持）。没提到时 coco 为 false，画面里不要出现任何角色。
 - prompt 用英文，只描述背景画面：主体、场景、光线、配色、构图；需要放 UI 卡片的一侧保持细节柔和。结尾固定加 "No text, letters or numbers. Real team crests are allowed where relevant. No BC or BC.GAME logos, wordmarks or brand marks, no watermark."。不要把标题文字写进 prompt。
@@ -1045,7 +1052,7 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       } else {
         banners = [{ name: "Banner", width: 1080, height: 1440, title: "", subtitle: "", layout: "", prompt: src.slice(0, 800) }];
       }
-      banners = banners.slice(0, 8).map((b) => ({ name: String(b.name || "Banner").slice(0, 40), width: clampDim(b.width, 1600), height: clampDim(b.height, 900), title: String(b.title || ""), subtitle: String(b.subtitle || ""), layout: String(b.layout || ""), template: tplFor(b), zone: ZONE_PRESETS[b.zone] ? b.zone : "", category: b.category === "sports" || b.category === "casino" ? b.category : "", coco: b.coco === true && /coco/i.test(String(b.prompt)), prompt: String(b.prompt) }));
+      banners = banners.slice(0, 8).map((b) => ({ name: String(b.name || "Banner").slice(0, 40), width: clampDim(b.width, 1600), height: clampDim(b.height, 900), title: String(b.title || ""), subtitle: String(b.subtitle || ""), info: String(b.info || ""), highlight: String(b.highlight || ""), tag: String(b.tag || ""), layout: String(b.layout || ""), template: tplFor(b), zone: ZONE_PRESETS[b.zone] ? b.zone : "", category: b.category === "sports" || b.category === "casino" ? b.category : "", coco: b.coco === true && /coco/i.test(String(b.prompt)), prompt: String(b.prompt) }));
       spawnBranches(n, banners);
       return { banners };
     },
@@ -1082,9 +1089,9 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       }
       const tpl = n.data.template ? nodeIdFromLink(n.data.template) : null;
       const pnode = ups(up).find((x) => x.type === "prompt");
-      const latest = pnode ? { title: pnode.data.title, subtitle: pnode.data.subtitle === SUBLINE_HINT ? "" : pnode.data.subtitle } : {};
+      const latest = pnode ? { title: pnode.data.title, subtitle: pnode.data.subtitle === SUBLINE_HINT ? "" : pnode.data.subtitle, info: pnode.data.info || "", highlight: pnode.data.highlight || "", tag: pnode.data.tag || "" } : {};
       if (n.data.template && !tpl) throw new Error("模板链接里没有 node-id：在 Figma 里右键帧 → 复制链接");
-      const params = { category: categoryOf(pnode, up.out), imageNodeId: up.out.imageNodeId, imageHash: up.out.imageHash || null, cleanSource: !!(up.data.edit && up.data.edit.nodeId === up.out.imageNodeId && !up.data.edit.bannerId), targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
+      const params = { category: categoryOf(pnode, up.out), imageNodeId: up.out.imageNodeId, imageHash: up.out.imageHash || null, cleanSource: !!(up.data.edit && up.data.edit.nodeId === up.out.imageNodeId && !up.data.edit.bannerId), targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", info: latest.info || "", highlight: latest.highlight || "", tag: latest.tag || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
       const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "把生成的背景图合成为 Banner", code: placeLib(params.key) + COMPOSE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
       const r = payload && typeof payload === "object" ? payload : {};
       if (!r.bannerId) throw new Error("Figma 没有返回合成结果：" + JSON.stringify(payload).slice(0, 300));
@@ -1163,8 +1170,9 @@ if (P.templateId) {
   catch (e) { FAM = "Inter"; for (const st of ["Black", "Extra Bold", "Bold"]) await figma.loadFontAsync({ family: FAM, style: st }); }
   const font = (style, wght, wdth) => FAM === "Google Sans Flex" ? { family: FAM, style, variationSettings: { wght, wdth, GRAD: 0, ROND: 0 } } : { family: FAM, style: style === "ExtraBold" ? "Extra Bold" : style };
   const ROLE = sports
-    ? { h1: [font("ExtraBold", 800, 72), 150, 120, 80], h2: [font("ExtraBold", 800, 72), 90, 80, 80], info: [font("ExtraBold", 800, 100), 52, 36, 100] }
-    : { h1: [font("Black", 900, 100), 150, 128, 90], h2: [font("ExtraBold", 800, 100), 56, 48, 90], info: [font("ExtraBold", 800, 100), 52, 36, 100] };
+    ? { h1: [font("ExtraBold", 800, 72), 150, 120, 80], h2: [font("ExtraBold", 800, 72), 100, 80, 80], info: [font("ExtraBold", 800, 100), 64, 36, 100] }
+    : { h1: [font("Black", 900, 100), 150, 128, 90], h2: [font("ExtraBold", 800, 100), 56, 48, 90], tag: [font("ExtraBold", 800, 100), 45, 40, 100] };
+  const WHITE = { r: 1, g: 1, b: 1 }, GREEN = { r: 36 / 255, g: 238 / 255, b: 137 / 255 };   // 规范：只用品牌绿 #24EE89 做强调
   const pad = Math.round((land ? (sports ? 82 : 50) : 54) * k);
   const textW = Math.round(leftBlock ? W * 0.56 - pad : W - pad * 2);
   const align = leftBlock || (land && sports) ? "LEFT" : "CENTER";
@@ -1172,31 +1180,59 @@ if (P.templateId) {
     const [fn, size, min, lead] = ROLE[role];
     const t = figma.createText(); t.fontName = fn; t.characters = str; t.textCase = "UPPER";
     t.fontSize = Math.round(size * k); t.lineHeight = { unit: "PERCENT", value: lead }; t.letterSpacing = { unit: "PERCENT", value: 0 };
-    t.textAlignHorizontal = align; t.fills = [{ type: "SOLID", color: color || { r: 1, g: 1, b: 1 } }]; t.name = name;
+    t.textAlignHorizontal = align; t.fills = [{ type: "SOLID", color: color || WHITE }]; t.name = name;
     out.appendChild(t); t.resize(textW, t.height); t.textAutoResize = "HEIGHT";
-    // 放不下时缩小字号（规范：不要收紧字距）
-    const lines = str.split(String.fromCharCode(10)).length + (role === "h1" ? 1 : 0);
-    for (let i = 0; i < 12 && t.height > lines * t.fontSize * lead / 100 * 1.15 && t.fontSize > Math.round(min * k * 0.75); i++) t.fontSize = Math.round(t.fontSize * 0.93);
+    // 放不下时缩小字号（规范：不要收紧字距）；最多两行
+    const maxLines = role === "h1" ? Math.max(2, str.split(String.fromCharCode(10)).length) : role === "h2" ? 2 : 1;
+    for (let i = 0; i < 14 && t.height > maxLines * t.fontSize * lead / 100 * 1.15 && t.fontSize > Math.round(min * k * 0.7); i++) t.fontSize = Math.round(t.fontSize * 0.93);
     // Sports 对阵：“vs” 保持小写、字号 80%（规范 04 · H2 Matchup）
-    if (sports && role !== "info") { const re = / vs /gi; let m; while ((m = re.exec(str))) { const a0 = m.index + 1, a1 = a0 + m[0].trim().length; t.setRangeTextCase(a0, a1, "ORIGINAL"); t.setRangeFontSize(a0, a1, Math.round(t.fontSize * 0.8)); } }
+    // 标题折成两行时按词均分（规范示例：CRASHX / IS LIVE），不让最后一行只剩一个短词
+    if (role === "h1" && str.indexOf(String.fromCharCode(10)) < 0 && t.height > t.fontSize * lead / 100 * 1.5) {
+      const ws = str.split(" ");
+      if (ws.length > 1) { let best = 1, diff = 1e9; for (let i = 1; i < ws.length; i++) { const d = Math.abs(ws.slice(0, i).join(" ").length - ws.slice(i).join(" ").length); if (d < diff) { diff = d; best = i; } }
+        str = ws.slice(0, best).join(" ") + String.fromCharCode(10) + ws.slice(best).join(" "); t.characters = str; }
+    }
+    if (sports && role !== "info") { const re = / vs\\.? /gi; let m; while ((m = re.exec(str))) { const a0 = m.index + 1, a1 = a0 + m[0].trim().length; t.setRangeTextCase(a0, a1, "ORIGINAL"); t.setRangeFontSize(a0, a1, Math.round(t.fontSize * 0.8)); } }
     return t;
   }
+  // 强调：把指定的词改成品牌绿（不改字重和宽度）
+  function highlight(t, word) {
+    const w = String(word || "").trim(); if (!w) return false;
+    const i = t.characters.toUpperCase().indexOf(w.toUpperCase()); if (i < 0) return false;
+    t.setRangeFills(i, i + w.length, [{ type: "SOLID", color: GREEN }]); return true;
+  }
   const isInfo = (s) => /\\b\\d{1,2}[:.]\\d{2}\\b|\\b(MON|TUE|WED|THU|FRI|SAT|SUN)\\b|\\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\\b|\\bWAT\\b|\\bUTC\\b/i.test(s);
+  let sub = String(P.subtitle || "").trim(), info = String(P.info || "").trim();
+  if (sports && sub && !info && isInfo(sub) && !/ vs\\.? /i.test(sub)) { info = sub; sub = ""; }   // 老数据：副标题其实是日期
   const block = [];
-  if (P.title) block.push(makeText(P.title, "h1", "主标题（可编辑）"));
-  else { const ph = makeText(sports ? "TEAM A vs TEAM B" : "HEADLINE", "h1", "主标题（待填写）"); ph.opacity = 0.35; block.push(ph); }   // 需求没给标题：放占位，按规范的位置和字体直接改字即可
-  if (P.subtitle) block.push(makeText(P.subtitle, sports && isInfo(P.subtitle) ? "info" : "h2", sports && isInfo(P.subtitle) ? "信息行（可编辑）" : "副标题（可编辑）"));
-  // 免责声明：Bold 700 · wdth 100 · 20–22px · 大写
-  await figma.loadFontAsync(FAM === "Google Sans Flex" ? { family: FAM, style: "Bold" } : { family: FAM, style: "Bold" });
+  let h1 = null;
+  if (P.title) { h1 = makeText(P.title, "h1", "主标题 H1（可编辑）"); block.push(h1); }
+  else if (!sub && !info) { const ph = makeText(sports ? "HEADLINE" : "HEADLINE", "h1", "主标题 H1（待填写）"); ph.opacity = 0.5; block.push(ph); }   // 一行文案都没有：放占位，直接改字
+  const h2 = sub ? makeText(sub, "h2", sports && / vs\\.? /i.test(sub) ? "对阵 H2（可编辑）" : "副标题 H2（可编辑）") : null;
+  if (h2) block.push(h2);
+  const inf = sports && info ? makeText(info, "info", "信息行（可编辑）", GREEN) : null;   // 日期时间：wdth 100、品牌绿
+  if (inf) block.push(inf);
+  if (!sports && info && h2 == null) block.push(makeText(info, "h2", "副标题 H2（可编辑）"));
+  // 强调只用品牌绿：Sports 有日期行时日期行是强调；否则用指定的词；都没有时对阵里的 “vs” 用品牌绿
+  let hl = false;
+  if (P.highlight && !inf) hl = (h1 && highlight(h1, P.highlight)) || (h2 && highlight(h2, P.highlight));   // 已有绿色信息行时不再加第二处强调
+  if (!hl && !inf && sports && h2 && / vs\\.? /i.test(sub)) { const m = sub.match(/ vs\\.? /i); if (m) h2.setRangeFills(m.index + 1, m.index + 1 + m[0].trim().length, [{ type: "SOLID", color: GREEN }]); }
+  // 免责声明：Bold 700 · wdth 100 · 20–22px · 大写 · 灰色
   const disc = figma.createText(); disc.fontName = font("Bold", 700, 100); disc.characters = "18+ | T&Cs apply | Gambleaware"; disc.textCase = "UPPER";
-  disc.fontSize = Math.round(21 * k); disc.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 }, opacity: 0.85 }]; disc.name = "免责声明"; out.appendChild(disc);
+  disc.fontSize = Math.round((land ? 22 : 20) * k); disc.lineHeight = { unit: "PERCENT", value: 100 };
+  disc.fills = [{ type: "SOLID", color: land && !sports ? { r: 179 / 255, g: 190 / 255, b: 193 / 255 } : { r: 132 / 255, g: 145 / 255, b: 148 / 255 } }];
+  disc.name = "免责声明"; out.appendChild(disc);
   disc.textAlignHorizontal = align; disc.resize(textW, disc.height); disc.textAutoResize = "HEIGHT";
-  disc.x = pad; disc.y = Math.round(H - disc.height - (land ? 0.07 * H : 0.025 * H));
+  disc.x = pad; disc.y = Math.round(H - disc.height - (land ? 0.07 * H : 0.03 * H));
+  // Casino 分类标签：ExtraBold 800 · wdth 100 · 40–48px · 大写 · 品牌绿，放在免责声明上方
+  let tagNode = null;
+  if (!sports && P.tag) { tagNode = makeText(P.tag, "tag", "分类标签（可编辑）", GREEN); tagNode.x = pad; tagNode.y = Math.round(disc.y - tagNode.height - 22 * k); }
   // 文字块位置：横版 Casino 在左侧（约 y 25%–80%），其余放在底部、免责声明上方
-  const gap = Math.round(18 * k);
+  const gap = Math.round(20 * k);
   const total = block.reduce((a, n) => a + n.height, 0) + gap * Math.max(0, block.length - 1);
-  let y = leftBlock ? Math.round(Math.max(0.24 * H, (0.52 * H) - total / 2)) : Math.round(disc.y - Math.round(28 * k) - total);
-  for (const n of block) { n.x = pad; n.y = y; y += n.height + gap; }
+  const floor = (tagNode ? tagNode.y : disc.y) - Math.round(36 * k);
+  let y = leftBlock ? Math.round(Math.min(floor - total, Math.max(0.24 * H, (0.48 * H) - total / 2))) : Math.round(floor - total);
+  for (const n of block) { n.x = pad; n.y = y; y += n.height + (n === h1 && inf && !h2 ? gap * 2 : gap); }
   // BC Logo：Sports 用「BC.GAME Logo」，Casino 用「Base Logo/Horizontal Colorful」；位置按规范示例
   try {
     const comp = await figma.importComponentByKeyAsync(sports ? "950cdf6bfa348f6fe2539f832f6775f14f7f9955" : "70db9c9fe920b663ec0b8fafc0be13a96a852800");
@@ -1273,7 +1309,7 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
         const cp = addNode("compose", split.x + 1320, y, {}, true); connect(im.id, cp.id, true);
       }
       p.name = b.name;
-      Object.assign(p.data, { prompt: b.prompt, title: b.title, subtitle: b.subtitle, layout: b.layout, width: b.width, height: b.height, coco: !!b.coco, zone: b.zone || "", category: b.category || "", tpl: b.template || "", tplName: b.template ? tplLabel(CAT.items.find((t) => t.key === b.template)) : "" });
+      Object.assign(p.data, { prompt: b.prompt, title: b.title, subtitle: b.subtitle, info: b.info || "", highlight: b.highlight || "", tag: b.tag || "", layout: b.layout, width: b.width, height: b.height, coco: !!b.coco, zone: b.zone || "", category: b.category || "", tpl: b.template || "", tplName: b.template ? tplLabel(CAT.items.find((t) => t.key === b.template)) : "" });
       p.status = "idle"; p.out = null;
       setOrphan(p, false); remount(p);
       for (const d of downs(p)) markStale(d);
