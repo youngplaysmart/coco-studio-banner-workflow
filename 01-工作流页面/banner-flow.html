@@ -1052,7 +1052,7 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       } else {
         banners = [{ name: "Banner", width: 1080, height: 1440, title: "", subtitle: "", layout: "", prompt: src.slice(0, 800) }];
       }
-      banners = banners.slice(0, 8).map((b) => ({ name: String(b.name || "Banner").slice(0, 40), width: clampDim(b.width, 1600), height: clampDim(b.height, 900), title: String(b.title || ""), subtitle: String(b.subtitle || ""), info: String(b.info || ""), highlight: String(b.highlight || ""), tag: String(b.tag || ""), layout: String(b.layout || ""), template: tplFor(b), zone: ZONE_PRESETS[b.zone] ? b.zone : "", category: b.category === "sports" || b.category === "casino" ? b.category : "", coco: b.coco === true && /coco/i.test(String(b.prompt)), prompt: String(b.prompt) }));
+      banners = banners.slice(0, 8).map((b) => ({ name: String(b.name || "Banner").slice(0, 40), width: clampDim(b.width, 1600), height: clampDim(b.height, 900), title: cleanLine(b.title).replace(/ \/ /g, " "), subtitle: cleanLine(b.subtitle), info: cleanLine(b.info), highlight: String(b.highlight || ""), tag: String(b.tag || ""), layout: String(b.layout || ""), template: tplFor(b), zone: ZONE_PRESETS[b.zone] ? b.zone : "", category: b.category === "sports" || b.category === "casino" ? b.category : "", coco: b.coco === true && /coco/i.test(String(b.prompt)), prompt: String(b.prompt) }));
       spawnBranches(n, banners);
       return { banners };
     },
@@ -1094,6 +1094,9 @@ ${src.slice(0, 12000)}${refsOf(n).length ? `\n整体参考图（随附 ${refsOf(
       try { await loadCatalog(); } catch { /* 版式库读不到时用默认版面 */ }
       const ref = refFor(pnode, up.out.width, up.out.height, categoryOf(pnode, up.out));
       const params = { ref, category: categoryOf(pnode, up.out), imageNodeId: up.out.imageNodeId, imageHash: up.out.imageHash || null, cleanSource: !!(up.data.edit && up.data.edit.nodeId === up.out.imageNodeId && !up.data.edit.bannerId), targetNodeId: nodeIdFromLink(S.file), templateId: tpl, replaceText: n.data.replaceText !== false, title: (latest.title ?? up.out.title) || "", subtitle: (latest.subtitle ?? up.out.subtitle) || "", info: latest.info || "", highlight: latest.highlight || "", tag: latest.tag || "", width: up.out.width, height: up.out.height, key: jiraKeyOf(n), prevBannerId: (n.out && n.out.bannerId) || null, version: (n.data.ver || 0) + 1, baseName: String(up.out.name || "AI").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40) };
+      const nc = normCopy(params); Object.assign(params, nc);
+      params.ref = refFor({ data: Object.assign({}, pnode && pnode.data, nc) }, params.width, params.height, params.category) || params.ref;
+      await ensureTicketMeta(params.key);
       const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "把生成的背景图合成为 Banner", code: placeLib(params.key) + COMPOSE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
       const r = payload && typeof payload === "object" ? payload : {};
       if (!r.bannerId) throw new Error("Figma 没有返回合成结果：" + JSON.stringify(payload).slice(0, 300));
@@ -1172,8 +1175,8 @@ if (P.templateId) {
   catch (e) { FAM = "Inter"; for (const st of ["Black", "Extra Bold", "Bold"]) await figma.loadFontAsync({ family: FAM, style: st }); }
   const font = (style, wght, wdth) => FAM === "Google Sans Flex" ? { family: FAM, style, variationSettings: { wght, wdth, GRAD: 0, ROND: 0 } } : { family: FAM, style: style === "ExtraBold" ? "Extra Bold" : style };
   const ROLE = sports
-    ? { h1: [font("ExtraBold", 800, 72), 150, 120, 80], h2: [font("ExtraBold", 800, 72), 100, 80, 80], info: [font("ExtraBold", 800, 100), 64, 36, 100] }
-    : { h1: [font("Black", 900, 100), 150, 128, 90], h2: [font("ExtraBold", 800, 100), 56, 48, 90], tag: [font("ExtraBold", 800, 100), 45, 40, 100] };
+    ? { h1: [font("ExtraBold", 800, 72), 150, 120, 80], h2: [font("ExtraBold", 800, 72), 100, 80, 80], info: [font("ExtraBold", 800, 100), 64, 36, 100], sub: [font("ExtraBold", 800, 72), 48, 36, 80] }
+    : { h1: [font("Black", 900, 100), 150, 128, 90], h2: [font("ExtraBold", 800, 100), 56, 48, 90], tag: [font("ExtraBold", 800, 100), 45, 40, 100], sub: [font("ExtraBold", 800, 100), 40, 32, 90] };
   const WHITE = { r: 1, g: 1, b: 1 }, GREEN = { r: 36 / 255, g: 238 / 255, b: 137 / 255 };   // 规范：只用品牌绿 #24EE89 做强调
   const pad = Math.round((land ? (sports ? 82 : 50) : 54) * k);
   const textW = Math.round(leftBlock ? W * 0.56 - pad : W - pad * 2);
@@ -1185,7 +1188,7 @@ if (P.templateId) {
     t.textAlignHorizontal = align; t.fills = [{ type: "SOLID", color: color || WHITE }]; t.name = name;
     out.appendChild(t); t.resize(textW, t.height); t.textAutoResize = "HEIGHT";
     // 放不下时缩小字号（规范：不要收紧字距）；最多两行
-    const maxLines = role === "h1" ? Math.max(2, str.split(String.fromCharCode(10)).length) : role === "h2" ? 2 : 1;
+    const maxLines = role === "h1" ? Math.max(2, str.split(String.fromCharCode(10)).length) : role === "h2" || role === "sub" ? 2 : 1;
     for (let i = 0; i < 14 && t.height > maxLines * t.fontSize * lead / 100 * 1.15 && t.fontSize > Math.round(min * k * 0.7); i++) t.fontSize = Math.round(t.fontSize * 0.93);
     // Sports 对阵：“vs” 保持小写、字号 80%（规范 04 · H2 Matchup）
     // 标题折成两行时按词均分（规范示例：CRASHX / IS LIVE），不让最后一行只剩一个短词
@@ -1212,6 +1215,9 @@ if (P.templateId) {
   else if (!sub && !info) { const ph = makeText(sports ? "HEADLINE" : "HEADLINE", "h1", "主标题 H1（待填写）"); ph.opacity = 0.5; block.push(ph); }   // 一行文案都没有：放占位，直接改字
   const h2 = sub ? makeText(sub, "h2", sports && / vs\\.? /i.test(sub) ? "对阵 H2（可编辑）" : "副标题 H2（可编辑）") : null;
   if (h2) block.push(h2);
+  // 补充说明（人名、一句卖点等）：ExtraBold 小字，放在对阵 / 副标题下面
+  const sb = P.sub2 ? makeText(P.sub2, "sub", "补充说明（可编辑）") : null;
+  if (sb) block.push(sb);
   const inf = sports && info ? makeText(info, "info", "信息行（可编辑）", GREEN) : null;   // 日期时间：wdth 100、品牌绿
   if (inf) block.push(inf);
   if (!sports && info && h2 == null) block.push(makeText(info, "h2", "副标题 H2（可编辑）"));
@@ -1253,12 +1259,14 @@ if (P.templateId) {
     const h2e = h2 ? (isMatch ? pick("matchup", "h2") : pick("h2", "matchup")) : null;
     if (h1) pairs.push([h1, "h1", pick("h1", "h2", "matchup")]);
     if (h2) pairs.push([h2, "h2", h2e || pick("h1")]);
+    // 补充说明：参考里有第二行位置就用；没有就紧跟在对阵 / 副标题下面
+    if (sb) { const own = pick("h2"); const he = h2e; pairs.push([sb, "sub", own || (he ? { b: [he.b[0], he.b[1] + he.b[3] + 0.1, he.b[2], 3], al: he.al, fs: 0 } : null)]); }
     if (inf) pairs.push([inf, "info", pick("info")]);
     if (tagNode) pairs.push([tagNode, "tag", pick("tag")]);
     for (const n of block) if (!pairs.some((q) => q[0] === n)) pairs.push([n, "h2", null]);   // 占位标题等
-    const RANGE = sports ? { h1: [120, 160], h2: [80, 100], info: [36, 64], tag: [40, 48] } : { h1: [128, 168], h2: [48, 64], info: [36, 64], tag: [40, 48] };
+    const RANGE = sports ? { h1: [120, 160], h2: [80, 100], info: [36, 64], tag: [40, 48], sub: [36, 48] } : { h1: [128, 168], h2: [48, 64], info: [36, 64], tag: [40, 48], sub: [32, 48] };
     const box = (bb) => ({ x: bb[0] / 100 * W, y: bb[1] / 100 * H, w: bb[2] / 100 * W, h: bb[3] / 100 * H });
-    const maxLines = (n, role) => role === "h1" ? Math.max(2, n.characters.split(String.fromCharCode(10)).length) : role === "h2" ? 2 : 1;
+    const maxLines = (n, role) => role === "h1" ? Math.max(2, n.characters.split(String.fromCharCode(10)).length) : role === "h2" || role === "sub" ? 2 : 1;
     const fit = (n, role, min) => { const lead = n.lineHeight && n.lineHeight.unit === "PERCENT" ? n.lineHeight.value : 90; for (let i = 0; i < 14 && n.height > maxLines(n, role) * n.fontSize * lead / 100 * 1.15 && n.fontSize > min; i++) n.fontSize = Math.round(n.fontSize * 0.93); };
     const vsFix = (n) => { if (!sports) return; const str = n.characters, low = str.toLowerCase(); let i = low.indexOf(" vs "); while (i >= 0) { n.setRangeFontSize(i + 1, i + 3, Math.round(n.fontSize * 0.8)); i = low.indexOf(" vs ", i + 3); } };
     // Logo 位置和大小照参考
@@ -1284,7 +1292,7 @@ if (P.templateId) {
           placed.push({ n, e, role, top: r.y, order: r.y });
         } else {
           n.fontSize = Math.round(base.get(n) * scale); fit(n, role, Math.round(rg[0] * k * 0.6));
-          placed.push({ n, e: null, role, top: null, order: role === "h1" ? -1 : 1e9 });
+          placed.push({ n, e: null, role, top: null, order: role === "h1" ? -1 : 1e9 });   // 没有参考位：主标题在上，其余跟在后面
         }
       }
       placed.sort((a, b) => a.order - b.order);
@@ -2593,6 +2601,7 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
       }
     }
     const name = "Coco 改图 · " + (jiraKeyOf(n) ? jiraKeyOf(n) + " · " : "") + (up.out.name || "Banner");
+    await ensureTicketMeta(jiraKeyOf(n));
     const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "复制 Coco 母版图层用于改图", code: placeLib(jiraKeyOf(n)) + EDIT_CLONE_CODE.replace("__PARAMS__", JSON.stringify({ key: jiraKeyOf(n), masterId: cocoMaster(), targetNodeId: nodeIdFromLink(S.file), name, prompt: editPromptFor(up.out), ratio: (up.out.width || 3) / (up.out.height || 4) })) });
     const r = payload && typeof payload === "object" ? payload : {};
     if (!r.nodeId) throw new Error("没能复制 Coco 母版图层：" + JSON.stringify(payload).slice(0, 200));
@@ -2809,7 +2818,7 @@ function putColumn(s, nodes, prefix) {
     if (!key) return {};
     const k = String(key).toUpperCase();
     const fn = S.nodes.find((n) => n.type === "jira" && n.out && String(n.out.key || n.data.key || "").toUpperCase() === k);
-    const bi = (J.issues || []).find((x) => x.key === k);
+    const bi = (J.issues || []).find((x) => x.key === k) || (J.extraMeta || {})[k];
     const created = (fn && fn.out.created) || (bi && bi.created) || "";
     const title = (fn && fn.out.summary) || (bi && bi.summary) || "";
     let date = "";
@@ -2817,10 +2826,46 @@ function putColumn(s, nodes, prefix) {
     return { date, title };
   }
   const placeLib = (key) => "const TICKET_META = " + JSON.stringify(ticketMeta(key)) + ";\n" + PLACE_LIB;
+  // 卡片里存的工单数据可能是旧版读的（没有创建日期），已完成的单也不在看板上：缺日期就去 Jira 补一次
+  const META_FETCHED = new Set();
+  async function ensureTicketMeta(key) {
+    if (!key || ticketMeta(key).date) return;
+    const k = String(key).toUpperCase();
+    if (META_FETCHED.has(k)) return;
+    META_FETCHED.add(k);
+    try {
+      const cid = cloudId || await ensureCloud();
+      const r = await call("Atlassian Rovo", "getJiraIssue", { cloudId: cid, issueIdOrKey: k, fields: ["summary", "created"], responseContentFormat: "markdown" });
+      const pl = [r.payload, r.alt].find((x) => x && typeof x === "object" && (x.fields || x.key)) || {};
+      const f = pl.fields || pl;
+      if (!f.created) return;
+      for (const n of S.nodes) if (n.type === "jira" && n.out && String(n.out.key || n.data.key || "").toUpperCase() === k) { n.out.created = f.created; if (!n.out.summary) n.out.summary = f.summary || ""; }
+      const bi = (J.issues || []).find((x) => x.key === k);
+      if (bi) bi.created = f.created; else (J.extraMeta = J.extraMeta || {})[k] = { created: f.created, summary: f.summary || "" };
+      save();
+    } catch { /* 读不到就不带日期，行会排在最上面 */ }
+  }
 
 
   // ---------- 版式库：Design Library 里的 Banner 作版面参考（字体按字体规范） ----------
   const DEFAULT_LIB = "DwOQaO0cWnPMjHAYqt1hga";
+  // 文案整理：旧卡片的副标题常把人名、对阵、日期、免责声明用 “/” 连在一起。拆开归位：日期→信息行，对阵→H2，其余→补充说明；免责声明丢掉（Banner 自带）
+  const DISCLAIMER_RE = /18\+|T\s*&\s*Cs?\b|Gamble\s*(aware|responsibly)|Terms\s*(and|&)\s*Conditions/i;
+  const DATE_RE = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(AM|PM)\b|\b(MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*\b|\b\d{1,2}\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\b|\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\s+\d{1,2}\b|\bWAT\b|\bUTC\b|\bGMT\b/i;
+  const VS_RE = /\s(vs\.?|v)\s/i;
+  function cleanLine(t) { return String(t || "").split(/\s*[\n\/]\s*/).map((x) => x.trim()).filter((x) => x && !DISCLAIMER_RE.test(x)).join(" / "); }
+  function normCopy(c) {
+    const title = cleanLine(c.title).replace(/ \/ /g, " ");
+    let info = cleanLine(c.info), sub = "", extra = [];
+    for (const seg of String(c.subtitle || "").split(/\s*[\n\/]\s*/).map((x) => x.trim()).filter(Boolean)) {
+      if (DISCLAIMER_RE.test(seg)) continue;
+      if (VS_RE.test(" " + seg + " ") && !sub) sub = seg.replace(/\s(VS\.?|V)\s/g, " vs ");
+      else if (DATE_RE.test(seg) && !VS_RE.test(" " + seg + " ")) info = info ? info : seg;
+      else extra.push(seg);
+    }
+    if (!sub && extra.length) sub = extra.shift();   // 没有对阵：第一段当副标题
+    return { title, subtitle: sub, info: info.replace(/ \/ /g, " · "), sub2: extra.join(" · ") };
+  }
   // 版式库只作版面参考（Logo、文字位置、对齐、相对字号）；不直接复制版式，避免带进旧字体
   const USE_TPL_IMPORT = false;
   // 给每张图挑最接近的参考版面：比例相同 → 同类（Sports / 其他）→ 文案角色对得上 → 拆解时选的版式优先
@@ -2945,6 +2990,7 @@ return { items: out };
     const key = jiraKeyOf(n);
     const baseName = String((up.out && up.out.name) || "Banner").replace(/^[A-Z][A-Z0-9]+-\d+\s*·\s*/, "").slice(0, 40);
     const params = Object.assign({ compKey: pnode.data.tpl, mode, key, targetNodeId: nodeIdFromLink(S.file), title: pnode.data.title || "", subtitle: pnode.data.subtitle || "", baseName, version: (n.data.ver || 0) + 1 }, extra || {});
+    await ensureTicketMeta(params.key);
     const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "调用版式库里的版式二创", code: placeLib(params.key) + TEMPLATE_CODE.replace("__PARAMS__", JSON.stringify(params)) });
     const r = payload && typeof payload === "object" ? payload : {};
     if (r.error === "LIB_UNAVAILABLE") throw Object.assign(new Error("版式库还没有发布：请在 Design Library 文件里点「资源 → 发布」，并在本文件的「资源 → 库」里启用它。这次先用自动排版。"), { code: "lib_unavailable" });
