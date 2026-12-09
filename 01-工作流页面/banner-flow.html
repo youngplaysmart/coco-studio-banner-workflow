@@ -1932,7 +1932,73 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
   }
   function paintPos(n) { const el = els.get(n.id); if (el) { el.root.style.left = n.x + "px"; el.root.style.top = n.y + "px"; } }
   // 自动整理：按连线层级从左到右排成列，每条流程一行，互不重叠（只整理选中的；没选或只选 1 张时整理全部）
+  // 整张画布整理：看板在左；每个工单一行（按 Jira 创建日期新→旧、同日按单号大→小，与 Figma 一致），行内按流程从左到右；行距留足分组框的标题和边距
+  function layoutTree(nodes, x0, y0) {
+    const set = new Set(nodes.map((n) => n.id));
+    const kids = (n) => downs(n).filter((x) => set.has(x.id));
+    const roots = nodes.filter((n) => !ups(n).some((x) => set.has(x.id))).sort((a, b) => a.y - b.y || a.x - b.x);
+    const depth = new Map();
+    const walk = (n, d, seen) => { if (seen.has(n.id)) return; seen.add(n.id); depth.set(n.id, Math.max(depth.get(n.id) || 0, d)); for (const k of kids(n)) walk(k, d + 1, seen); };
+    for (const r of roots) walk(r, 0, new Set());
+    for (const n of nodes) if (!depth.has(n.id)) depth.set(n.id, 0);
+    const colW = []; for (const n of nodes) { const d = depth.get(n.id); colW[d] = Math.max(colW[d] || 0, sizeOf(n).w); }
+    const colX = []; let acc = x0; for (let i = 0; i < colW.length; i++) { colX[i] = acc; acc += (colW[i] || 0) + 100; }
+    const GAP = 40, placed = new Set(); let cursor = y0, right = x0;
+    const place = (n, top) => {
+      if (placed.has(n.id)) return top; placed.add(n.id);
+      n.x = colX[depth.get(n.id)]; n.y = top; right = Math.max(right, n.x + sizeOf(n).w);
+      let y = top, bottom = top + sizeOf(n).h;
+      for (const k of kids(n).filter((k) => !placed.has(k.id))) { const b = place(k, y); bottom = Math.max(bottom, b); y = b + GAP; }
+      return Math.max(bottom, top + sizeOf(n).h);
+    };
+    for (const r of roots) cursor = place(r, cursor) + GAP;
+    for (const n of nodes) if (!placed.has(n.id)) cursor = place(n, cursor) + GAP;
+    return { bottom: cursor - GAP, right };
+  }
+  function ticketSortKey(j) {
+    const key = jiraKeyOf(j) || "", m = ticketMeta(key);
+    return { d: m.date || "9999-99-99", num: +(key.split("-")[1] || 0) };
+  }
+  function tidyAll(quiet) {
+    if (!S.nodes.length) return;
+    const board = S.nodes.find((n) => n.type === "board");
+    const ox = Math.min(...S.nodes.map((n) => n.x)), oy = Math.min(...S.nodes.map((n) => n.y));
+    const done = new Set();
+    let x0 = ox;
+    if (board) { board.x = ox; board.y = oy; done.add(board.id); x0 = ox + sizeOf(board).w + 160; }
+    const FRAME_TOP = 64, FRAME_BOTTOM = 24, ROW_GAP = 72;   // 分组框：上方 24 边距 + 40 标题，下方 24 边距
+    let y = oy + FRAME_TOP;
+    const jiras = S.nodes.filter((n) => n.type === "jira").sort((a, b) => { const A = ticketSortKey(a), B = ticketSortKey(b); return A.d < B.d ? 1 : A.d > B.d ? -1 : B.num - A.num; });
+    for (const j of jiras) {
+      const members = branchOf(j).filter((m) => m.type !== "board" && !done.has(m.id));
+      if (!members.length) continue;
+      members.forEach((m) => done.add(m.id));
+      const r = layoutTree(members, x0, y);
+      y = r.bottom + FRAME_BOTTOM + ROW_GAP + FRAME_TOP;
+    }
+    const rest = S.nodes.filter((n) => !done.has(n.id));
+    if (rest.length) layoutTree(rest, x0, y);
+    for (const n of S.nodes) paintPos(n);
+    updateEdges(); drawGroups(); scheduleMini(); save(); snapshot(true);
+    requestAnimationFrame(fit);
+    if (!quiet) toast("已按工单整理整张画布（新单在上），可撤销");
+  }
+  // 打开页面时检查：卡片或分组框有重叠就自动整理一次
+  function hasOverlap() {
+    const rects = S.nodes.map((n) => ({ n, ...sizeOf(n) })).map((r) => ({ x1: r.n.x, y1: r.n.y, x2: r.n.x + r.w, y2: r.n.y + r.h }));
+    const hit = (a, b) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+    for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) if (hit(rects[i], rects[j])) return true;
+    const frames = S.nodes.filter((n) => n.type === "jira").map((j) => {
+      const ms = branchOf(j).filter((m) => m.type !== "board"); if (!ms.length) return null;
+      const b = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
+      for (const m of ms) { const z = sizeOf(m); b.x1 = Math.min(b.x1, m.x - 24); b.y1 = Math.min(b.y1, m.y - 64); b.x2 = Math.max(b.x2, m.x + z.w + 24); b.y2 = Math.max(b.y2, m.y + z.h + 24); }
+      return b;
+    }).filter(Boolean);
+    for (let i = 0; i < frames.length; i++) for (let j = i + 1; j < frames.length; j++) if (hit(frames[i], frames[j])) return true;
+    return false;
+  }
   function tidy(onlySelected) {
+    if (!(onlySelected && selSet.size > 1)) return tidyAll(false);
     const partial = onlySelected && selSet.size > 1;
     const scope = partial ? new Set(selSet) : new Set(S.nodes.map((n) => n.id));
     const nodes = S.nodes.filter((n) => scope.has(n.id));
@@ -3246,7 +3312,7 @@ return { b64: figma.base64Encode(bytes), name: n.name, page: p ? p.name : "" };
   if (!S.nodes.length) starter();
   else {
     if (!S.nodes.some((n) => n.type === "board")) { const b0 = bounds(); addNode("board", (b0 ? b0.x1 : 0) - 700, b0 ? b0.y1 : 0, {}, true); save(); }
-    requestAnimationFrame(() => { relieveOverlap(); drawEdges(); fit(); });
+    requestAnimationFrame(() => { if (tabActive() && hasOverlap()) { tidyAll(true); toast("卡片有重叠，已按工单自动整理好（可撤销）"); } else relieveOverlap(); drawEdges(); fit(); });
   }
   lastSnap = JSON.stringify(S);
   refreshUndo(); refreshPanels(); refreshStart();
