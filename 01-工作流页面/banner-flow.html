@@ -2822,7 +2822,29 @@ async function procPage(mainPage) { return mainPage; }
 const KIND_ORDER = (n) => /^成品/.test(n.name) ? 0 : /^生图过程/.test(n.name) ? 1 : 2;
 const keyIn = (n) => { const m = n.name.match(/[A-Z][A-Z0-9]+-\\d+/); return m ? m[0] : null; };
 const isOldKind = (n) => / · (成品|生图过程)/.test(n.name);
-const isRow = (n) => n.type === "SECTION" && !/^Coco 母版/.test(n.name) && !isOldKind(n) && !!keyIn(n);
+const isMonth = (n) => n.type === "SECTION" && /^\\d{4}-\\d{2} · /.test(n.name);
+const isRow = (n) => n.type === "SECTION" && !/^Coco 母版/.test(n.name) && !isOldKind(n) && !isMonth(n) && !!keyIn(n);
+const dateIn = (n) => (n.name.match(/^(\\d{4}-\\d{2}-\\d{2})/) || [])[1] || "";
+// 按月份分组：页面上每个月一个分区「2026-12 · 2026年12月（N 单）」，工单行放在对应月份里；没日期的放「未定日期」
+const NODATE = "0000-00 · 未定日期";
+function allRows(page) { const out = []; for (const n of page.children) { if (isRow(n)) out.push(n); else if (isMonth(n)) for (const r of n.children) if (isRow(r)) out.push(r); } return out; }
+function monthSection(page, ym) {
+  const label = ym === "0000-00" ? NODATE : ym + " · " + ym.slice(0, 4) + "年" + (+ym.slice(5)) + "月";
+  let m = page.children.find((n) => isMonth(n) && n.name.indexOf(ym + " · ") === 0);
+  if (!m) {
+    m = figma.createSection(); page.appendChild(m); m.name = label; m.resizeWithoutConstraints(1600, 800);
+    const ms = page.children.filter((n) => isMonth(n) && n !== m), rs = page.children.filter(isRow);
+    const all = ms.concat(rs);
+    m.x = all.length ? Math.min(...all.map((n) => n.x)) : 1557; m.y = all.length ? Math.min(...all.map((n) => n.y)) - 1 : 0;
+  }
+  return m;
+}
+function placeInMonth(page, r) {
+  const d = dateIn(r), ym = d ? d.slice(0, 7) : "0000-00";
+  const m = monthSection(page, ym);
+  if (r.parent !== m) { m.appendChild(r); r.x = 80; r.y = 100000; }
+  return m;
+}
 function rowName(key) {
   const m = (typeof TICKET_META !== "undefined" && TICKET_META) || {};
   return [m.date, key, m.title].filter(Boolean).join(" · ").slice(0, 100);
@@ -2836,14 +2858,11 @@ function layoutRow(r) {
 }
 function ticketRow(page, key) {
   key = key || "未关联工单";
-  let r = page.children.find((n) => n.type === "SECTION" && !isOldKind(n) && (keyIn(n) === key || (key === "未关联工单" && n.name.includes(key))));
+  let r = allRows(page).find((n) => keyIn(n) === key) || page.children.find((n) => n.type === "SECTION" && !isOldKind(n) && !isMonth(n) && key === "未关联工单" && n.name.includes(key));
   if (!r) {
-    const rows = page.children.filter(isRow);
-    r = figma.createSection(); page.appendChild(r); r.name = rowName(key);
-    r.x = rows.length ? Math.min(...rows.map((n) => n.x)) : 1557;
-    r.y = rows.length ? Math.min(...rows.map((n) => n.y)) - 1 : 0;
-    r.resizeWithoutConstraints(1200, 600);
+    r = figma.createSection(); page.appendChild(r); r.name = rowName(key); r.resizeWithoutConstraints(1200, 600);
   } else if (!/^\\d{4}-\\d{2}-\\d{2}/.test(r.name) && typeof TICKET_META !== "undefined" && TICKET_META && TICKET_META.date) r.name = rowName(key);
+  if (keyIn(r)) placeInMonth(page, r);
   // 旧格式的「单号 · 成品 / 生图过程」分区并进这一行
   for (const o of page.children.filter((n) => n.type === "SECTION" && isOldKind(n) && keyIn(n) === key)) {
     const kind = / · 成品/.test(o.name) ? "成品" : "生图过程";
@@ -2858,15 +2877,34 @@ function ticketSection(page, key, kind) {
   return s;
 }
 function restack(page) {
-  const rows = page.children.filter(isRow);
-  if (!rows.length) return;
-  const info = (n) => { const d = (n.name.match(/^(\\d{4}-\\d{2}-\\d{2})/) || [])[1] || "9999-99-99"; const k = keyIn(n) || ""; return { d, num: +(k.split("-")[1] || 0) }; };
-  rows.sort((a, b) => { const A = info(a), B = info(b); return A.d < B.d ? 1 : A.d > B.d ? -1 : B.num - A.num; });
-  const x = Math.min(...rows.map((n) => n.x));
-  let y = Math.min(...rows.map((n) => n.y));
-  for (const r of rows) { layoutRow(r); r.x = x; r.y = y; y += r.height + 200; }
+  const sortRows = (a, b) => { const A = dateIn(a) || "9999-99-99", B = dateIn(b) || "9999-99-99"; return A < B ? 1 : A > B ? -1 : (+(keyIn(b) || "-0").split("-")[1]) - (+(keyIn(a) || "-0").split("-")[1]); };
+  for (const r of page.children.filter(isRow)) placeInMonth(page, r);
+  const months = page.children.filter(isMonth);
+  if (!months.length) return;
+  const x = Math.min(...months.map((n) => n.x));
+  let y = Math.min(...months.map((n) => n.y));
+  // 月份新→旧；「未定日期」放最上面，提醒补日期
+  months.sort((a, b) => (a.name < b.name ? 1 : -1));
+  const nd = months.findIndex((m) => m.name === NODATE); if (nd > 0) months.unshift(months.splice(nd, 1)[0]);
+  for (const m of months) {
+    const rows = m.children.filter(isRow).sort(sortRows);
+    if (!rows.length && !m.children.length) { m.remove(); continue; }
+    // 同一批（同一天建的单）横排一行，单号从大到小；不同日期从新到旧往下排
+    let ry = 140, w = 1200;
+    const days = []; for (const r of rows) { const d = dateIn(r) || "无日期"; const last = days[days.length - 1]; if (last && last.d === d) last.rows.push(r); else days.push({ d, rows: [r] }); }
+    for (const day of days) {
+      let rx = 80, h = 0;
+      for (const r of day.rows) { layoutRow(r); r.x = rx; r.y = ry; rx += r.width + 200; h = Math.max(h, r.height); }
+      w = Math.max(w, rx - 200); ry += h + 240;
+    }
+    ry += 200 - 240;
+    const label = m.name === NODATE ? NODATE : m.name.replace(/（\\d+ 单）$/, "") + "（" + rows.length + " 单）";
+    m.name = label;
+    m.resizeWithoutConstraints(w + 160, Math.max(800, ry - 200 + 120));
+    m.x = x; m.y = y; y += m.height + 400;
+  }
   // 不属于工单的分区（资料、早期测试）排在最后
-  for (const o of page.children.filter((n) => n.type === "SECTION" && !isRow(n) && !/^Coco 母版/.test(n.name))) { o.x = x; o.y = y; y += o.height + 200; }
+  for (const o of page.children.filter((n) => n.type === "SECTION" && !isRow(n) && !isMonth(n) && !/^Coco 母版/.test(n.name))) { o.x = x; o.y = y; y += o.height + 200; }
 }
 function putColumn(s, nodes, prefix) {
   let cx = 120;
