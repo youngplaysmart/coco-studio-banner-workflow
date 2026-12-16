@@ -7,9 +7,9 @@ const state = { file: "", seq: 20, nodes: [
   N("b", "board", 0, 0),
   N("j1", "jira", 900, 0, { key: "B0B-574" }, { out: { key: "B0B-574", summary: "A", created: "2026-11-30T07:52:22.959+0000" } }),
   N("c1", "compose", 1500, 0, {}, { status: "done", out: { bannerId: "1:1" } }),
-  N("j2", "jira", 4000, 3000, { key: "B0B-620" }, { out: { key: "B0B-620", summary: "B", created: "2026-12-08T03:00:00.000+0000" } }),
-  N("s2", "split", 5200, 5200, {}, { status: "idle" }),
-  N("j3", "jira", 900, 8000, { key: "B0B-581" }, { out: { key: "B0B-581", summary: "C", created: "2026-11-30T10:15:45.388+0000" } }),
+  N("j2", "jira", 4000, 400, { key: "B0B-620" }, { out: { key: "B0B-620", summary: "B", created: "2026-12-08T03:00:00.000+0000" } }),
+  N("s2", "split", 5200, 700, {}, { status: "idle" }),
+  N("j3", "jira", 900, 1100, { key: "B0B-581" }, { out: { key: "B0B-581", summary: "C", created: "2026-11-30T10:15:45.388+0000" } }),
 ], edges: [ { id: "e1", from: "j1", to: "c1" }, { id: "e2", from: "j2", to: "s2" } ] };
 const dom = new JSDOM(fs.readFileSync(path.join(__dirname, "../01-工作流页面/banner-flow.html"), "utf8"), { runScripts: "dangerously", pretendToBeVisual: true, url: "https://claude.ai/x", beforeParse(w) {
   w.ResizeObserver = class { observe(){} unobserve(){} };

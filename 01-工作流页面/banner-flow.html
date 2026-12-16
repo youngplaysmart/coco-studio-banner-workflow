@@ -820,7 +820,7 @@ a.link:hover { text-decoration: underline; }
     removeMany(nodes.map((n) => n.id));
     renderBoards();
     // 清理完自动把剩下的卡片码整齐（按工单分行，新单在上）
-    requestAnimationFrame(() => { if (S.nodes.length) tidyAll(true); });
+    if (S.nodes.length) tidyAll(true, true);
     toast(`已清理 ${nodes.length} 张卡片` + (done.length ? `，${done.length} 个已完成工单已记录在看板` : "") + "，剩下的卡片已自动整理。可撤销");
   }
   function cleanupDone() {
@@ -1962,14 +1962,15 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
     const key = jiraKeyOf(j) || "", m = ticketMeta(key);
     return { d: m.date || "9999-99-99", num: +(key.split("-")[1] || 0) };
   }
-  function tidyAll(quiet) {
+  function tidyAll(quiet, merge) {
     if (!S.nodes.length) return;
     const board = S.nodes.find((n) => n.type === "board");
     const ox = Math.min(...S.nodes.map((n) => n.x)), oy = Math.min(...S.nodes.map((n) => n.y));
     const done = new Set();
     let x0 = ox;
-    if (board) { board.x = ox; board.y = oy; done.add(board.id); x0 = ox + sizeOf(board).w + 160; }
     const FRAME_TOP = 64, FRAME_BOTTOM = 24, ROW_GAP = 72;   // 分组框：上方 24 边距 + 40 标题，下方 24 边距
+    // 顶端对齐：看板的顶边和第一行工单卡片的顶边对齐，下面的工单紧跟着排，不留大段空白
+    if (board) { board.x = ox; board.y = oy + FRAME_TOP; done.add(board.id); x0 = ox + sizeOf(board).w + 160; }
     let y = oy + FRAME_TOP;
     const jiras = S.nodes.filter((n) => n.type === "jira").sort((a, b) => { const A = ticketSortKey(a), B = ticketSortKey(b); return A.d < B.d ? 1 : A.d > B.d ? -1 : B.num - A.num; });
     for (const j of jiras) {
@@ -1982,9 +1983,18 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
     const rest = S.nodes.filter((n) => !done.has(n.id));
     if (rest.length) layoutTree(rest, x0, y);
     for (const n of S.nodes) paintPos(n);
-    updateEdges(); drawGroups(); scheduleMini(); save(); snapshot(true);
+    updateEdges(); drawGroups(); scheduleMini(); save();
+    // merge：和刚才的操作（例如清理）算同一步撤销
+    if (merge) { clearTimeout(snapT); lastSnap = JSON.stringify(S); } else snapshot(true);
     requestAnimationFrame(fit);
     if (!quiet) toast("已按工单整理整张画布（新单在上），可撤销");
+  }
+  // 打开页面时检查：卡片之间空出一大段（比如清理后剩下的卡片还在很下面）也自动整理
+  function hasBigGap() {
+    const rs = S.nodes.map((n) => { const z = sizeOf(n); return { y1: n.y - 64, y2: n.y + z.h + 24 }; }).sort((a, b) => a.y1 - b.y1);
+    let bottom = -Infinity;
+    for (const r of rs) { if (bottom > -Infinity && r.y1 - bottom > 600) return true; bottom = Math.max(bottom, r.y2); }
+    return false;
   }
   // 打开页面时检查：卡片或分组框有重叠就自动整理一次
   function hasOverlap() {
@@ -2211,10 +2221,47 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
       J.fresh = mineNow.filter((k) => !J.known.includes(k));  // 本次新出现的我负责的单
       J.known = Array.from(new Set(J.known.concat(mineNow)));
       saveJ();
+      // 顺便查一遍 Figma：已经有成品的工单在看板上标成已完成（换了电脑、清理记录丢了、没走清理的单也能认出来）
+      await syncFigmaDone();
       setTimeout(autoPick, 0);
     } catch (e) { jErr = errText(e); jErrCode = (e && e.code) || ""; throw e; }
     finally { jBusy = false; renderBoards(); renderJiraPickers(); }
     return { count: J.issues.length };
+  }
+  const FIGMA_DONE_CODE = `
+const P = __PARAMS__;
+let page = null;
+if (P.nodeId) { let t = await figma.getNodeByIdAsync(P.nodeId); while (t && t.type !== "PAGE") t = t.parent; page = t; }
+if (!page) page = figma.root.children.find((p) => p.name === "AI生成图片") || null;
+if (!page) return { done: {} };
+await figma.setCurrentPageAsync(page);
+const keyIn = (n) => { const m = n.name.match(/[A-Z][A-Z0-9]+-\\d+/); return m ? m[0] : null; };
+const done = {};
+const add = (k, list) => { const b = list.filter((x) => /^Banner/.test(x.name)).map((x) => ({ id: x.id, name: x.name.split(" · ").slice(2, 3).join("") || x.name })); if (b.length) done[k] = (done[k] || []).concat(b); };
+const visit = (r) => {
+  const k = keyIn(r); if (!k) return;
+  if (/ · 成品/.test(r.name)) return add(k, r.children);
+  const fin = r.children.find((s) => s.type === "SECTION" && /^成品/.test(s.name));
+  if (fin) add(k, fin.children);
+};
+for (const n of page.children) {
+  if (n.type !== "SECTION") continue;
+  if (/^\\d{4}-\\d{2} · /.test(n.name)) { for (const r of n.children) if (r.type === "SECTION") visit(r); } else visit(n);
+}
+return { done, page: page.name };
+`;
+  async function syncFigmaDone() {
+    const fk = fileKey(); if (!fk || !mcp) return;
+    try {
+      const { payload } = await call("Figma", "use_figma", { fileKey: fk, description: "读取 Figma 里已有成品的工单", code: FIGMA_DONE_CODE.replace("__PARAMS__", JSON.stringify({ nodeId: nodeIdFromLink(S.file) || null })) });
+      const done = (payload && typeof payload === "object" && payload.done) || {};
+      let changed = 0;
+      for (const [k, b] of Object.entries(done)) {
+        if (!ARCH[k]) { ARCH[k] = { at: Date.now(), title: k, banners: b, from: "figma" }; changed++; }
+        else if (ARCH[k].from === "figma" && JSON.stringify(ARCH[k].banners) !== JSON.stringify(b)) { ARCH[k].banners = b; changed++; }
+      }
+      if (changed) store(ARCHKEY, ARCH);
+    } catch { /* 读不到 Figma 不影响看板 */ }
   }
   function boardStats() {
     const t = todayStr(), week = addDays(t, 7), me = J.me && J.me.id;
@@ -3363,7 +3410,7 @@ return { b64: figma.base64Encode(bytes), name: n.name, page: p ? p.name : "" };
   if (!S.nodes.length) starter();
   else {
     if (!S.nodes.some((n) => n.type === "board")) { const b0 = bounds(); addNode("board", (b0 ? b0.x1 : 0) - 700, b0 ? b0.y1 : 0, {}, true); save(); }
-    requestAnimationFrame(() => { if (tabActive() && hasOverlap()) { tidyAll(true); toast("卡片有重叠，已按工单自动整理好（可撤销）"); } else relieveOverlap(); drawEdges(); fit(); });
+    requestAnimationFrame(() => { if (tabActive() && (hasOverlap() || hasBigGap())) { tidyAll(true); toast("卡片有重叠或空得太远，已按工单自动整理好（可撤销）"); } else relieveOverlap(); drawEdges(); fit(); });
   }
   lastSnap = JSON.stringify(S);
   refreshUndo(); refreshPanels(); refreshStart();
