@@ -819,8 +819,9 @@ a.link:hover { text-decoration: underline; }
     for (const j of done) archiveGroup(j);
     removeMany(nodes.map((n) => n.id));
     renderBoards();
-    toast(`已清理 ${nodes.length} 张卡片` + (done.length ? `，${done.length} 个已完成工单已记录在看板` : "") + "。可撤销");
-    requestAnimationFrame(() => { relieveOverlap(); });
+    // 清理完自动把剩下的卡片码整齐（按工单分行，新单在上）
+    requestAnimationFrame(() => { if (S.nodes.length) tidyAll(true); });
+    toast(`已清理 ${nodes.length} 张卡片` + (done.length ? `，${done.length} 个已完成工单已记录在看板` : "") + "，剩下的卡片已自动整理。可撤销");
   }
   function cleanupDone() {
     const jiras = S.nodes.filter((n) => n.type === "jira" && groupDone(n));
