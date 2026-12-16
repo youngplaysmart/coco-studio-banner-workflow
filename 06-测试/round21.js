@@ -35,6 +35,7 @@ const w = dom.window, d = w.document; const errs = []; w.addEventListener("error
   check("生图提示词一律带真实拍摄质感的硬性要求", gens.length && gens.every((c) => /real live-action photograph/.test(c.input.prompt) && /video-game energy/.test(c.input.prompt)), gens.length + " 次");
   check("插画类风格词被去掉，3D rendered 改成 photographed", casino && !/flat vector|illustration style/i.test(casino.input.prompt.split("Visual style:")[0]) && /photographed slot machine/.test(casino.input.prompt), casino && casino.input.prompt.slice(0, 120));
   check("禁止 2D 插画和 AI 痕迹写进了提示词", gens.length && /no 2D illustration/i.test(gens[0].input.prompt) && /no AI artifacts/i.test(gens[0].input.prompt));
+  check("生图提示词带去 AI 感的硬性要求", gens.length && gens.every((c) => /Remove every trace of an AI-generated look/.test(c.input.prompt) && /exactly five fingers/.test(c.input.prompt)));
   check("提示词卡片上标出硬性要求", /硬性要求：生图和 Coco 改图一律按真人实拍/.test(d.body.textContent));
   check("页面无脚本错误", !errs.length, errs.join(";"));
   console.log(out.join("\n")); process.exit(0);

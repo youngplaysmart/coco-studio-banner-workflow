@@ -885,7 +885,7 @@ a.link:hover { text-decoration: underline; }
       b.append(refBox(n, "整体参考图（可选，拆解时让 Claude 参考）"));
     } else if (n.type === "prompt") {
       b.append(field(n, "prompt", "画面提示词", "textarea", { rows: 6 }));
-      b.append(h("small", { class: "tplnote", style: "color: var(--warn)" }, "硬性要求：生图和 Coco 改图一律按真人实拍的电影 / 广告大片质感出，带一点游戏感，Coco 像皮克斯角色融进实拍场景；插画、2D、卡通、动漫类风格词会被自动去掉。"));
+      b.append(h("small", { class: "tplnote", style: "color: var(--warn)" }, "硬性要求：生图和 Coco 改图一律按真人实拍的电影 / 广告大片质感出，带一点游戏感，Coco 像皮克斯角色融进实拍场景，并去掉 AI 感（真实瑕疵、正确手指、不过度饱和和磨皮、不重复的背景人群）；插画、2D、卡通、动漫类风格词会被自动去掉。"));
       b.append(h("div", { class: "row2" }, field(n, "width", "宽（px）", "number", { min: 64, max: 4096 }), field(n, "height", "高（px）", "number", { min: 64, max: 4096 })));
       b.append(field(n, "title", "主标题（合成时叠成可编辑文字）"));
       b.append(field(n, "subtitle", "副标题 / 对阵（Sports 例：LIVERPOOL vs MAN UNITED）"));
@@ -2568,6 +2568,8 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
   const COCO_RE = /coco|可可|ip\s*形象|吉祥物|角色/i;
   // 画面风格（2026-12-16 起）：真人实拍的电影 / 广告大片质感，带一点游戏感；Coco 是皮克斯级的 3D 角色，自然融进实拍场景；禁止 2D 插画和 AI 痕迹
   const PHOTO_STYLE = "Visual style: a real live-action photograph, shot like a high-end film still or advertising campaign on a cinema camera (35mm or 50mm prime lens, shallow depth of field), real-world materials, natural skin, fabric and surface texture, physically accurate lighting with practical light sources, subtle film grain and true-to-life cinematic color grading. Add a playful video-game energy: dynamic hero camera angle, vivid accent lighting, glowing light effects and sparks that feel physically present in the scene. Absolutely no 2D illustration, flat vector art, cartoon outlines, anime, painterly or digital-art look, and no AI artifacts (no warped hands or faces, extra fingers, melted or garbled details, plastic sheen).";
+  // 去 AI 感（硬性要求）：真实世界的瑕疵和物理，避免 AI 图常见的过度完美、过度锐化和糊掉的细节
+  const ANTI_AI = "Remove every trace of an AI-generated look: real-world imperfections (skin pores, small blemishes, stray hairs, sweat, creased and slightly worn fabric, scuffs and dust on surfaces), natural asymmetry in faces and poses, correct anatomy with exactly five fingers per human hand, believable physics for hair, cloth, liquid, smoke and motion blur, real optical behaviour (slight lens distortion, natural bokeh, mild chromatic aberration, light falloff), restrained natural color grading without oversaturation or an HDR glow, no over-smoothed or waxy skin, no airbrushed plastic surfaces, no over-sharpened edges, no perfectly symmetrical composition, no repeated or cloned background people, background crowds and objects stay coherent and plausible, team crests and patterns stay crisp instead of melted, no random extra limbs or floating objects, no glossy fantasy-art lighting.";
   const COCO_FILM = "Coco is rendered as a Pixar-quality 3D animated character integrated seamlessly into the live-action photograph, like a Pixar character on a real film set: matching light direction and color, real contact shadows and reflections, matching depth of field and film grain; everything else in the frame stays photographic.";
   const STYLE_BAN = /,?\s*(?:in\s+)?(?:an?\s+)?(?:polished\s+)?(?:2d|flat[- ](?:vector|illustration|design|art)|vector\s+art|illustrat(?:ion|ed|ive)|cartoon(?:-?ish)?|anime|painterly|digital\s+(?:art|painting)|stylized\s+3d)(?:\s+(?:style|look|render(?:ing)?|art))?/gi;
   // 硬性要求：清掉插画 / 卡通类风格词（「3D rendered」改成「photographed」），保证所有生图都走真实拍摄质感
@@ -2582,7 +2584,7 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
     const NOLOGO = "No text, letters or numbers. Real team crests are allowed where relevant. No BC or BC.GAME logos, wordmarks or brand marks, no watermark.";
     let pr = String(out.prompt || "").replace(/No text, no letters, no numbers, no logos, no watermark\.?/i, NOLOGO);
     if (!/BC\.GAME/.test(pr)) pr += "\n" + NOLOGO;   // 无论提示词怎么写，都确保不出现 BC 相关 Logo
-    out = Object.assign({}, out, { prompt: photoScene(pr) + (out.zoneEN ? "\n" + out.zoneEN : "") + "\n" + PHOTO_STYLE });
+    out = Object.assign({}, out, { prompt: photoScene(pr) + (out.zoneEN ? "\n" + out.zoneEN : "") + "\n" + PHOTO_STYLE + "\n" + ANTI_AI });
     if (!out.coco) return out.prompt;
     return String(out.prompt) + "\n\n" + COCO_SPEC + " " + COCO_FILM;
   }
@@ -2642,7 +2644,8 @@ return { bannerId: out.id, width: out.width, height: out.height, imageHash: imgF
     const scene = photoScene(String(out.prompt || "").replace(/No (other )?text,( no letters,)?( no numbers,)? no logos, no watermark\.?/i, "").replace(/No text, letters or numbers\..*?no watermark\.?/i, "")).trim();
     return "保持 Coco 的五官（金色大眼睛、吻部、鼻孔、小白牙）、红色皮肤、背刺、尾巴和整体身体比例完全不变，不要变形。"
       + "必须给 Coco 换一身适合这个场景的服装（不要保留原来的橙色卫衣、卡其短裤和金链子），服装上不要有文字、字母和数字，可以有真实球队队徽，不能有任何 BC 相关标志。"
-      + "整体画面要像真人实拍的电影剧照或广告大片：真实的材质、光影和景深，带一点游戏感的动感视角和强调光；Coco 像皮克斯电影里的角色一样自然融进实拍场景（光线方向一致、有真实的接触阴影和反射）。不要 2D 插画、扁平、卡通描边、动漫或数字绘画风格，不要有 AI 痕迹（手脸变形、多余手指、细节糊掉、塑料感）。"
+      + "整体画面要像真人实拍的电影剧照或广告大片：真实的材质、光影和景深，带一点游戏感的动感视角和强调光；Coco 像皮克斯电影里的角色一样自然融进实拍场景（光线方向一致、有真实的接触阴影和反射）。不要 2D 插画、扁平、卡通描边、动漫或数字绘画风格。"
+      + "去掉 AI 感：保留真实世界的瑕疵（皮肤毛孔、碎发、汗水、布料褶皱和轻微磨损、物体表面的划痕和灰尘），人物五官和姿势自然不对称，人手正好五根手指，头发、布料、液体、烟雾和动态模糊符合物理，有真实镜头的轻微畸变、自然焦外和光线衰减；色彩克制自然，不要过度饱和和 HDR 光晕，不要磨皮蜡像感、塑料感和过度锐化，构图不要完美对称，背景人群不要重复复制，队徽和花纹清晰不融化，不要多余肢体和悬浮物体，不要奇幻插画式的光效。"
       + "按下面的要求修改姿势、服装和背景，背景铺满整个画面：\n" + scene
       + (out.zoneCN ? "\n" + out.zoneCN : "")
       + `\n画面比例 ${out.width}:${out.height}；画面中不要出现文字、字母和数字（Coco 衣服上也不要写字）；可以保留真实球队的队徽；不要出现任何 BC / BC.GAME 相关的 Logo 或品牌标志。`;
